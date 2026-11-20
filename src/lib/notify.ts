@@ -39,6 +39,13 @@ export interface NotifyInput {
   dedupeKey?: string;
   /** Bypasses quiet-hours suppression of external channels (emergencies). */
   urgent?: boolean;
+  /**
+   * An emergency broadcast: also ignores the recipient's channel opt-outs and the
+   * throttle, and implies `urgent`. Only the emergency-broadcast action sets this.
+   */
+  emergency?: boolean;
+  /** Use these external channels instead of the category default. */
+  channels?: NotificationChannel[];
 }
 
 // NTF-002: Render a named template with variable substitution.
@@ -147,11 +154,12 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
     },
   });
 
-  const mandatory = MANDATORY_CATEGORIES.includes(input.category);
+  const urgent = !!(input.urgent || input.emergency);
+  const mandatory = MANDATORY_CATEGORIES.includes(input.category) || !!input.emergency;
   const correlationId = randomUUID();
 
   // Resolve which external channels to attempt.
-  const candidateChannels = DEFAULT_CHANNELS[input.category] ?? [];
+  const candidateChannels = input.channels ?? DEFAULT_CHANNELS[input.category] ?? [];
   const prefs = candidateChannels.length
     ? await prisma.notificationPreference.findMany({
         where: { userId: input.recipientUserId, category: input.category, channel: { in: candidateChannels } },
@@ -173,7 +181,7 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
   // window so bursts (e.g. many attendance alerts) don't flood one person.
   // Security/billing and urgent notices are exempt; in-app always delivers.
   const throttled =
-    mandatory || input.urgent
+    mandatory || urgent
       ? async () => false
       : await buildThrottleCheck(input.tenantId, input.recipientUserId);
 
@@ -198,7 +206,7 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
     }
     // Quiet hours suppress non-urgent external delivery (NTF-006), but the
     // in-app message above always lands regardless.
-    if (inQuietHours && !input.urgent) {
+    if (inQuietHours && !urgent) {
       deliveries.push({ channel, status: "SKIPPED" });
       await prisma.deliveryAttempt.create({
         data: {

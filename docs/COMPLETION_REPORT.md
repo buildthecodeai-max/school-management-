@@ -14,10 +14,10 @@ This report covers the work from commit `de7986a` to `5888a52` (11 commits chang
 | --- | --- |
 | `npx tsc --noEmit` | clean |
 | `next build` | compiles |
-| Unit tests (`npm test`) | 142 passed, 23 files |
-| Integration tests (real Postgres, throwaway tenants) | 139 passed, 25 files, stable over repeated runs |
+| Unit tests (`npm test`) | 152 passed, 25 files |
+| Integration tests (real Postgres, throwaway tenants) | 157 passed, 27 files, stable over repeated runs |
 | Browser checks | Read-only passes over the new screens against the demo school, as the owner, campus admin and parent |
-| End-to-end (Playwright) | 18 passed on a disposable database built from the migrations and seed, with its own server. Running it found one real defect (the attendance register lost its save confirmation), now fixed. The fees specs are page-load checks only; they do not exercise payments |
+| End-to-end (Playwright) | 21 passed on a disposable database built from the migrations and seed, with its own server. Running it found two real defects in the interface (the attendance register lost its save confirmation; the emergency confirmation box reset the preview), both fixed. The fees specs are page-load checks only; they do not exercise payments |
 
 What "verified" does and does not mean here: every server action has integration tests that call
 it as different users and check permissions, validation, persistence, audit entries and
@@ -56,7 +56,7 @@ clicking through them. Nothing was written to the demo data.
 
 ## Not done
 
-- Announcement composer, forms and surveys, emergency broadcast (E.1–E.4), subscription upgrade flow, usage metering and dunning (B.3–B.9), homeschool, native mobile, offline editions.
+- Forms, surveys and consent (E.3), newsletters and notices (E.2), scheduled and attachment-bearing announcements, subscription upgrade flow, usage metering and dunning (B.3–B.9), homeschool, native mobile, offline editions.
 - Non-functional evidence: load, accessibility, restore drills, observability.
 - Student photos and ID generation, emergency contact management, teacher and staff document upload.
 - Seed data for the new modules (the demo school has none for transport, library, inventory, health, safeguarding).

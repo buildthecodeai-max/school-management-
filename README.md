@@ -226,13 +226,13 @@ library and fee-report rules, and **static guards** (`tests/unit/static-guards.t
 when a `"use server"` file exports anything but functions, an internal link points at a page
 that does not exist, a server action has no caller, or an action takes a school id as an argument.
 
-**End-to-end specs** (`tests/e2e/`, 18 tests) run against a disposable database, never the development
+**End-to-end specs** (`tests/e2e/`, 21 tests) run against a disposable database, never the development
 one. `npm run test:e2e` rebuilds `sms_e2e` from the migrations and seed (`scripts/e2e-db.ts`, which refuses
 any database whose name does not end in `_e2e`), starts its own `next dev` on port 3100 pointed at it, and
 runs the specs one at a time. Specs that change data check the database afterwards rather than trusting the
 screen. They cover sign-in and navigation by role, admissions, the attendance register, fees pages, HR and
 its denial for restricted roles, the parent portal (own children only, 404 for others) and user and role
-management.
+management, and announcements and emergency broadcasts.
 
 Type-check with `npx tsc --noEmit` (currently clean). `npm run build` also type-checks every
 `.ts` file in the repository, including `scripts/`, so a type error in a one-off script fails

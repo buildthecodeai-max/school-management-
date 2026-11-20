@@ -62,10 +62,10 @@ exists without a screen are covered by Phase J.
 | D.3 exam scheduling polish | 🟡 | Rooms, invigilators, conflicts, seating done; accommodations not built |
 | D.4 report-card templates | ⬜ | Competency ratings exist only as unwired logic |
 | D.5 timetable substitutions | 🟡 | Substitute assignment done; depends on timetable slots that no screen can create |
-| E.1 announcement composer | ⬜ | `portal/messages` is a read-only inbox |
+| E.1 announcement composer | ✅ | `messages/compose`: audience by group, campus, grade, class and staff role; preview before send; sent list and delivery board |
 | E.2 events / notices / newsletters | 🟡 | Calendar events only |
 | E.3 forms / surveys / consent | ⬜ | |
-| E.4 emergency broadcast | ⬜ | `notify()` already supports `urgent`; no composer |
+| E.4 emergency broadcast | ✅ | Own permission (`communication.emergency`), reason + confirmation, SMS/email/push past opt-outs and quiet hours, audited, per-recipient delivery board |
 | E.5 student portal, E.7 applicant/alumni portals, E.8 service requests | ⬜ | |
 | E.6 guardian child switcher | ⬜ | Guardian dashboard lists all children on one page |
 | E.9 notification template management | ✅ | UI, per-language versions, live preview; no test-send or versioning |

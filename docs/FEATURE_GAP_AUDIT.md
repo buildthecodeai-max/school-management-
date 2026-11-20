@@ -88,7 +88,7 @@ handlers, 54 `"use server"` files exporting 153 server actions.
 | ACD-004/005 lesson plans, electives (❌) | 🟡 / ❌ | Lesson plans and homework can be created; coverage tracking and electives not built |
 | FEE-006 fee reports (❌) | ✅ | Aging, payments received, concessions, student ledger, finance dashboard |
 | HRM-002 recruitment (❌) | ✅ | Internal opening and applicant tracking with hire-to-staff (phase 20); no public careers page |
-| COM-001/004/005 (❌) | COM-004 🟡, others ❌ | Calendar events exist; announcement composer, forms/surveys and emergency broadcast do not |
+| COM-001/004/005 (❌) | COM-001 ✅, COM-005 ✅, COM-004 🟡 | Announcement composer and emergency broadcast built; calendar events exist; forms, surveys and consent do not |
 | RPT-001…008 (❌) | 🟡 | Report center with three reports (CSV/XLSX/print) and fee reports; no metric registry, scheduled reports, async export jobs or PDF generation |
 | BIL-003…006 (❌) | ❌ | Unchanged. BIL-007 is a read-only billing page (no upgrade or payment flow) |
 | SEC-003 (n/a) | ✅ | Password reset, breached-password check, login throttling |
@@ -211,7 +211,8 @@ notification dispatcher with preferences/quiet-hours/dedupe/delivery-log.
 | ATT-001 | 🟡 | Student register solid; no staff attendance, no device/import ingestion |
 | FEE-006 | ❌ | No aging/collection/concession/outstanding/refund/cashier/settlement/ledger report set |
 | HRM-002 | ❌ | No recruitment (the `Requisition` model in schema is inventory, not HR) |
-| COM-001/004/005 | ❌ | No announcement composer, no calendar/events/forms/surveys/consent, no emergency broadcast |
+| COM-001/005 | ✅ | Announcement composer and emergency broadcast (see traceability) |
+| COM-004 | 🟡 | Calendar events only; no forms, surveys or consent requests |
 | RPT-001…008 | ❌ | No report catalog, no governed metrics, no export framework, no consolidated cross-campus reports |
 | BIL-003…006 | ❌ | No usage metering, no checkout/proration lifecycle, no SaaS invoices, no dunning |
 | SEC-006 | ❌ | No data classification / masking / retention / legal hold / DSAR workflow |

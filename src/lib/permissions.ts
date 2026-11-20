@@ -69,6 +69,7 @@ export const PERMISSIONS = {
   // Communication
   "message.read": "Read own messages and inbox",
   "communication.send": "Send announcements and notifications",
+  "communication.emergency": "Send an emergency broadcast that bypasses quiet hours and opt-outs",
   "calendar.read": "View campus events and calendar",
   "calendar.write": "Create and manage campus events",
   "notifications.operate": "View delivery logs and retry failed notification deliveries",
@@ -198,7 +199,7 @@ export const PERMISSION_GROUPS: { label: string; keys: PermissionKey[] }[] = [
   },
   {
     label: "Communication",
-    keys: ["message.read", "communication.send", "calendar.read", "calendar.write", "notifications.operate"],
+    keys: ["message.read", "communication.send", "communication.emergency", "calendar.read", "calendar.write", "notifications.operate"],
   },
   { label: "Billing", keys: ["billing.read", "billing.manage"] },
   { label: "Audit", keys: ["audit.read"] },

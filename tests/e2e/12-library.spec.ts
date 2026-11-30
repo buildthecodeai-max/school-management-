@@ -60,6 +60,7 @@ test.describe("Library", () => {
     await expect(page.locator("tbody tr").filter({ hasText: TITLE }).first()).toContainText("0/1");
     await page.locator("tbody tr").filter({ hasText: TITLE }).first().getByRole("button", { name: "Reserve" }).click();
     await expect(page.getByText("Reserved by you")).toBeVisible(); // the button turns into this badge
+    await expect(page.getByTestId("toast")).toContainText("Reserved. You are notified"); // and the confirmation outlives it
     expect(await db.libraryReservation.count({ where: { itemId: book.id, cancelledAt: null, fulfilledAt: null } })).toBe(1);
     await page.reload();
     await page.waitForLoadState("networkidle");

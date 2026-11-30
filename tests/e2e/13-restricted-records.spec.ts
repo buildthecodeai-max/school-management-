@@ -123,7 +123,8 @@ test.describe("Safeguarding cases", () => {
     // Review, then close: closing needs a reason of at least 10 characters.
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: "Move to review" }).click();
-    // The status buttons are replaced once the status changes, so check what was stored.
+    // The status buttons are replaced once the status changes; the confirmation outlives them.
+    await expect(page.getByTestId("toast")).toContainText("Case is now under review.");
     await expect.poll(async () => (await db.safeguardingCase.findUniqueOrThrow({ where: { id: safeCase.id } })).status).toBe("UNDER_REVIEW");
     await page.reload();
     await page.waitForLoadState("networkidle");

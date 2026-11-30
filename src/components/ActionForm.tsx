@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef, type ReactNode } from "react";
+import { TOAST_EVENT } from "./ToastHost";
 
 export interface FormState {
   ok?: boolean;
@@ -27,9 +28,23 @@ export function ActionForm({
   confirmText?: string;
   variant?: "primary" | "ghost" | "danger";
 }) {
-  const [state, dispatch, pending] = useActionState(action, {});
   const ref = useRef<HTMLFormElement>(null);
+  // The screen sometimes replaces this form in the same update that delivers the success (a Reserve button that
+  // becomes a badge), and its inline message goes with it. So after a success, if the form is gone a moment later,
+  // show the message in the page-level notice instead. A form that stays keeps its inline message only.
+  const [state, dispatch, pending] = useActionState(async (prev: FormState, data: FormData) => {
+    const result = await action(prev, data);
+    if (result.ok && result.message) {
+      const message = result.message;
+      window.setTimeout(() => {
+        if (!ref.current?.isConnected) window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: message }));
+      }, 700);
+    }
+    return result;
+  }, {});
   // Keep what the user typed when the server rejects it; clear only on success.
+  // If the screen replaces this form right after a success (a Reserve button that becomes a badge, a status
+  // button that changes), its inline message goes with it, so hand the message to the page-level notice instead.
   useEffect(() => {
     if (state.ok) ref.current?.reset();
   }, [state]);

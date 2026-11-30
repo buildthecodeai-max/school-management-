@@ -100,7 +100,7 @@ Schema: deleting a school failed once it had trips, asset assignments, library o
 
 1. **Migrations**: closed on 2026-11-20 (`20261120000000_catch_up_to_schema`). A database built only from the migrations was compared with `schema.prisma` and with the development database and showed no difference. Remaining discipline: every future schema change needs a migration; `npm run db:drift` enforces it. Not tested: running `migrate deploy` against a database that already holds production data.
 2. **Browser-level coverage is uneven**: the newer modules have full workflow specs, but admissions, HR, fees, finance, exams and students are mostly page-load checks.
-3. **Small UX gap**: after some saves (a library reservation, a safeguarding status change) the form that showed the confirmation is replaced, so the confirmation line disappears. The new state is visible, but there is no "saved" message. Do a manual pass with real data before go-live.
+3. **Manual pass**: do one with real data before go-live. When a save replaces the form that would have shown "saved" (a library reservation, a safeguarding status change), the confirmation now appears as a short page-level notice instead (`ToastHost`).
 4. **Payment reversal has no second approver**, unlike refunds.
 5. **Real email, SMS and push delivery are still console stand-ins**, so "notified" in this report means an in-app message was created.
 6. **Throwaway school**: "Test Academy" (`test-academy`) still exists in the dev database from UI testing; remove it if you do not want it.

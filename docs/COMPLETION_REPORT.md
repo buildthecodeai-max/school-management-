@@ -17,14 +17,13 @@ This report covers the work from commit `de7986a` to `5888a52` (11 commits chang
 | Unit tests (`npm test`) | 152 passed, 25 files |
 | Integration tests (real Postgres, throwaway tenants) | 157 passed, 27 files, stable over repeated runs |
 | Browser checks | Read-only passes over the new screens against the demo school, as the owner, campus admin and parent |
-| End-to-end (Playwright) | 21 passed on a disposable database built from the migrations and seed, with its own server. Running it found two real defects in the interface (the attendance register lost its save confirmation; the emergency confirmation box reset the preview), both fixed. The fees specs are page-load checks only; they do not exercise payments |
+| End-to-end (Playwright) | 33 passed on a disposable database built from the migrations and seed, with its own server. Running it found two real defects in the interface (the attendance register lost its save confirmation; the emergency confirmation box reset the preview), both fixed. Specs 10–13 drive transport, inventory, library, health and safeguarding through their screens (vehicle to trip record; item to purchase order to second-person requisition approval; book to loan to reservation to late fine; health record to incident; safeguarding case to closure and reopening) and found no defects in those modules. The fees specs are page-load checks only; they do not exercise payments |
 
 What "verified" does and does not mean here: every server action has integration tests that call
 it as different users and check permissions, validation, persistence, audit entries and
-cross-school isolation. The screens were compiled and, for most, opened in a browser, but the
-demo school holds no data for transport, inventory, library, health, safeguarding or bank
-lines, so the add / save / approve flows on those screens are proven by the tests and not by
-clicking through them. Nothing was written to the demo data.
+cross-school isolation. Transport, inventory, library, health and safeguarding are also driven through the real
+screens by end-to-end specs 10–13, on the disposable database. Bank-statement matching is still
+proven by the integration tests only. Nothing was written to the development database.
 
 ## Completed (workflow works end to end, tested)
 
@@ -93,15 +92,15 @@ Schema: deleting a school failed once it had trips, asset assignments, library o
 | Teacher / staff | Leave, separation, timetable, marks, registers | integration tests |
 | Access management (users, roles) | Complete | integration tests (11), browser as owner and as a campus admin |
 | Student & guardian portals | Child hub complete | integration tests, browser as parent |
-| Library, transport, inventory, health, safeguarding | Complete management screens | integration tests; screens opened but not driven with data |
+| Library, transport, inventory, health, safeguarding | Complete management screens | integration tests and end-to-end specs 10–13 (driven through the UI) |
 | HR | Staff, leave, payroll runs, recruitment, separation | integration tests |
 | Finance (operational ledger), campus, notifications | Unchanged in this pass | earlier tests |
 
 ## Remaining risks
 
 1. **Migrations**: closed on 2026-11-20 (`20261120000000_catch_up_to_schema`). A database built only from the migrations was compared with `schema.prisma` and with the development database and showed no difference. Remaining discipline: every future schema change needs a migration; `npm run db:drift` enforces it. Not tested: running `migrate deploy` against a database that already holds production data.
-2. **End-to-end specs are stale**, so the browser-level regression net is thin; most confidence comes from the integration tests and the static guards.
-3. **Screens driven only by tests** for the modules the demo school has no data for. Do a manual pass with real data before go-live.
+2. **Browser-level coverage is uneven**: the newer modules have full workflow specs, but admissions, HR, fees, finance, exams and students are mostly page-load checks.
+3. **Small UX gap**: after some saves (a library reservation, a safeguarding status change) the form that showed the confirmation is replaced, so the confirmation line disappears. The new state is visible, but there is no "saved" message. Do a manual pass with real data before go-live.
 4. **Payment reversal has no second approver**, unlike refunds.
 5. **Real email, SMS and push delivery are still console stand-ins**, so "notified" in this report means an in-app message was created.
 6. **Throwaway school**: "Test Academy" (`test-academy`) still exists in the dev database from UI testing; remove it if you do not want it.

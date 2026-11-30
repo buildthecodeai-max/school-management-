@@ -2,12 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
-import { requireUser, canForCampus } from "@/lib/rbac";
+import { requireUser } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
-import {
-  parseAudience, effectiveCampuses, validateMessage, MAX_RECIPIENTS, type Audience,
-} from "@/lib/audience";
+import { validateMessage, MAX_RECIPIENTS, type Audience } from "@/lib/audience";
+import { audienceFromForm } from "@/lib/audience-form";
 import { resolveAudience } from "@/lib/audience-server";
 import type { NotificationChannel, Prisma } from "@prisma/client";
 
@@ -38,30 +37,9 @@ export async function composeAnnouncement(_prev: ComposeState, f: FormData): Pro
   const mode = f.get("mode") === "send" ? "send" : "preview";
 
   // Deny by default: only campuses the sender holds this permission on can be addressed.
-  const campuses = await prisma.campus.findMany({ where: { tenantId }, select: { id: true } });
-  const allowed = campuses.filter((c) => canForCampus(ctx, perm, c.id)).map((c) => c.id);
-  if (allowed.length === 0) {
-    return { error: emergency ? "You are not authorized to send emergency broadcasts." : "You are not authorized to send announcements." };
-  }
-
-  const parsed = parseAudience({
-    groups: f.getAll("groups"), campusIds: f.getAll("campusIds"), gradeLevelIds: f.getAll("gradeLevelIds"),
-    sectionIds: f.getAll("sectionIds"), roleIds: f.getAll("roleIds"),
-  });
-  if (!parsed.ok) return { error: parsed.error };
-  const eff = effectiveCampuses(parsed.audience.campusIds, allowed);
-  if (!eff.ok) return { error: eff.error };
-  const audience: Audience = { ...parsed.audience, campusIds: eff.campusIds };
-
-  // Grades, sections and roles must belong to this school (and the chosen campuses, for grades and sections).
-  const [grades, sections, roles] = await Promise.all([
-    audience.gradeLevelIds.length ? prisma.gradeLevel.count({ where: { id: { in: audience.gradeLevelIds }, campusId: { in: audience.campusIds } } }) : 0,
-    audience.sectionIds.length ? prisma.section.count({ where: { id: { in: audience.sectionIds }, campusId: { in: audience.campusIds } } }) : 0,
-    audience.roleIds.length ? prisma.role.count({ where: { id: { in: audience.roleIds }, tenantId } }) : 0,
-  ]);
-  if (grades !== audience.gradeLevelIds.length || sections !== audience.sectionIds.length || roles !== audience.roleIds.length) {
-    return { error: "Part of the audience selection does not belong to the campuses you chose." };
-  }
+  const aud = await audienceFromForm(ctx, tenantId, perm, f, emergency ? "You are not authorized to send emergency broadcasts." : "You are not authorized to send announcements.");
+  if (!aud.ok) return { error: aud.error };
+  const audience: Audience = aud.audience;
 
   const title = text(f, "title", 200);
   const body = text(f, "body", 6000);

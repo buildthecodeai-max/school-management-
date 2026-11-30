@@ -232,7 +232,7 @@ any database whose name does not end in `_e2e`), starts its own `next dev` on po
 runs the specs one at a time. Specs that change data check the database afterwards rather than trusting the
 screen. They cover sign-in and navigation by role, admissions, the attendance register, fees pages, HR and
 its denial for restricted roles, the parent portal (own children only, 404 for others) and user and role
-management, and announcements and emergency broadcasts.
+management, announcements and emergency broadcasts, and forms, surveys and consent requests.
 
 Type-check with `npx tsc --noEmit` (currently clean). `npm run build` also type-checks every
 `.ts` file in the repository, including `scripts/`, so a type error in a one-off script fails

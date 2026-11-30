@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { assertPermission, requireUser } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
 import { ProvisionForm } from "./ProvisionForm";
@@ -6,6 +7,7 @@ export const metadata = { title: "Add a school" };
 
 export default async function NewTenantPage() {
   const ctx = await requireUser();
+  if (!ctx.isPlatformStaff) redirect("/portal");
   assertPermission(ctx, "platform.tenant.provision");
   const plans = await prisma.plan.findMany({ where: { isActive: true }, orderBy: { priceMonthly: "asc" }, select: { id: true, name: true, maxStudents: true, maxCampuses: true } });
 

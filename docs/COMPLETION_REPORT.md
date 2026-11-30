@@ -39,6 +39,7 @@ clicking through them. Nothing was written to the demo data.
 - **Transport, inventory, library, health, safeguarding**: full management screens (they were view-only).
 - **Family portal** for guardians and students, with privacy rules.
 - **School-owner user and role management** (IAM-001): add people by one-time invite link, grant and revoke roles within the manager's own rights, disable and sign out, effective-access preview, custom roles from the permission catalog with escalation, lockout and built-in-role protections.
+- **Forms, surveys and consent requests** (E.3): a builder (six question types, optional closing date), the same audience preview as announcements, anonymous surveys, one answer per child for consent, answer-once enforcement, reminders, close, results by question, per-person decisions and a CSV export. Recipients answer from Messages → Forms to complete.
 - **Regression guards** that fail the test run on the mistake classes that caused most of the defects below.
 
 ## Partially completed
@@ -56,7 +57,7 @@ clicking through them. Nothing was written to the demo data.
 
 ## Not done
 
-- Forms, surveys and consent (E.3), newsletters and notices (E.2), scheduled and attachment-bearing announcements, subscription upgrade flow, usage metering and dunning (B.3–B.9), homeschool, native mobile, offline editions.
+- Newsletters and notices (E.2), form file uploads and conditional questions, scheduled and attachment-bearing announcements, subscription upgrade flow, usage metering and dunning (B.3–B.9), homeschool, native mobile, offline editions.
 - Non-functional evidence: load, accessibility, restore drills, observability.
 - Student photos and ID generation, emergency contact management, teacher and staff document upload.
 - Seed data for the new modules (the demo school has none for transport, library, inventory, health, safeguarding).

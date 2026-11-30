@@ -44,11 +44,11 @@ export default async function MarkImportPage({
 
       <div className="mb-6">
         <label className="mb-1 block text-sm font-medium">Select assessment plan</label>
-        <form method="get">
+        <form method="get" className="flex flex-wrap items-center gap-2">
           <select
             name="planId"
             defaultValue={params.planId ?? ""}
-            onChange={(e) => (window.location.href = `?planId=${e.target.value}`)}
+            required
             className="rounded-lg border border-[color:var(--color-line)] bg-white px-3 py-2 text-sm"
           >
             <option value="" disabled>Choose a plan…</option>
@@ -58,6 +58,9 @@ export default async function MarkImportPage({
               </option>
             ))}
           </select>
+          <button type="submit" className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">
+            Load plan
+          </button>
         </form>
       </div>
 

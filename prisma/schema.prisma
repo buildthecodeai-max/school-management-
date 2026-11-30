@@ -240,6 +240,8 @@ model User {
   messages                Message[]
   announcementsSent       Announcement[]           @relation("AnnouncementSender")
   announcementReceipts    AnnouncementRecipient[]
+  formsCreated            Form[]                   @relation("FormCreator")
+  formRecipients          FormRecipient[]
   notificationPreferences NotificationPreference[]
   notificationSetting     NotificationSetting?
   libraryCirculations     LibraryCirculation[]
@@ -368,6 +370,7 @@ model Student {
 
   person            Person                 @relation(fields: [personId], references: [id], onDelete: Cascade)
   enrollments       Enrollment[]
+  formRecipients    FormRecipient[]
   guardianLinks     GuardianRelationship[]
   attendanceRecords AttendanceRecord[]
   feeAssignments    StudentFeeAssignment[]
@@ -3224,4 +3227,85 @@ model AnnouncementRecipient {
   @@unique([announcementId, userId])
   @@index([userId])
   @@map("announcement_recipients")
+}
+
+// ---------------------------------------------------------------------------
+// Forms, surveys and consent requests (COM-004)
+//
+// A form is sent to an audience (the same audience model as announcements) and each
+// person gets a FormRecipient row. Consent requests to guardians can be "per child":
+// one row per guardian and child, so a parent with two children answers twice.
+// An anonymous survey stores its answers with no link to the recipient; the recipient
+// row only records that they answered, which is also what blocks a second answer.
+// ---------------------------------------------------------------------------
+
+enum FormKind {
+  SURVEY
+  CONSENT
+  FORM
+}
+
+enum FormStatus {
+  OPEN
+  CLOSED
+}
+
+model Form {
+  id              String     @id @default(cuid())
+  tenantId        String
+  kind            FormKind   @default(SURVEY)
+  title           String
+  description     String     @default("")
+  questions       Json
+  audience        Json
+  anonymous       Boolean    @default(false)
+  perChild        Boolean    @default(false)
+  status          FormStatus @default(OPEN)
+  closesAt        DateTime?
+  closedAt        DateTime?
+  recipientCount  Int        @default(0)
+  createdByUserId String
+  createdAt       DateTime   @default(now())
+
+  creator    User            @relation("FormCreator", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  recipients FormRecipient[]
+  responses  FormResponse[]
+
+  @@index([tenantId, createdAt])
+  @@map("forms")
+}
+
+model FormRecipient {
+  id            String    @id @default(cuid())
+  formId        String
+  userId        String
+  audienceGroup String // STAFF | GUARDIANS | STUDENTS
+  studentId     String? // the child a guardian answers for (per-child forms)
+  childKey      String    @default("") // studentId or "", so (form, user, child) is unique
+  respondedAt   DateTime?
+  remindedAt    DateTime?
+
+  form     Form          @relation(fields: [formId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  student  Student?      @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  response FormResponse?
+
+  @@unique([formId, userId, childKey])
+  @@index([userId, respondedAt])
+  @@map("form_recipients")
+}
+
+model FormResponse {
+  id          String   @id @default(cuid())
+  formId      String
+  recipientId String?  @unique // null for an anonymous survey
+  decision    String? // AGREE | DECLINE, consent requests only
+  answers     Json
+  submittedAt DateTime @default(now())
+
+  form      Form           @relation(fields: [formId], references: [id], onDelete: Cascade)
+  recipient FormRecipient? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+
+  @@index([formId])
+  @@map("form_responses")
 }

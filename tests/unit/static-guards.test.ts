@@ -101,3 +101,17 @@ describe("server actions", () => {
     expect(orphans, `Server actions that nothing calls (dead code, or a screen is missing):\n${orphans.join("\n")}`).toEqual([]);
   });
 });
+
+describe("server-rendered pages", () => {
+  it("do not attach event handlers (they crash the page with a 500; use a form or a client component)", () => {
+    const bad: string[] = [];
+    for (const f of files.filter((f) => /\/(page|layout)\.tsx$/.test(f.split(sep).join("/")))) {
+      const text = read(f);
+      if (/^\s*(\/\/.*\n)*["']use client["']/.test(text)) continue;
+      for (const [i, line] of text.split("\n").entries()) {
+        if (/\s(onChange|onClick|onSubmit|onInput|onBlur|onFocus)=\{/.test(line)) bad.push(`${rel(f)}:${i + 1}  ${line.trim()}`);
+      }
+    }
+    expect(bad, `Server components cannot take event handlers:\n${bad.join("\n")}`).toEqual([]);
+  });
+});

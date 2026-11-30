@@ -1,5 +1,6 @@
 import { requireUser, can, canAnywhere } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
+import Link from "next/link";
 import { PageHeader, Card, Badge, EmptyState, ButtonLink } from "@/components/ui";
 
 export default async function MessagesPage() {
@@ -10,6 +11,19 @@ export default async function MessagesPage() {
     orderBy: { createdAt: "desc" },
     take: 100,
   });
+
+  // Forms and surveys addressed to me that are still open and unanswered.
+  const pendingForms = ctx.tenantId
+    ? await prisma.formRecipient.findMany({
+        where: {
+          userId: ctx.user.id, respondedAt: null,
+          form: { tenantId: ctx.tenantId, status: "OPEN", OR: [{ closesAt: null }, { closesAt: { gt: new Date() } }] },
+        },
+        include: { form: { select: { title: true } } },
+        orderBy: { form: { createdAt: "desc" } },
+        take: 5,
+      })
+    : [];
 
   const canOperate =
     can(ctx, "notifications.operate") ||
@@ -30,6 +44,9 @@ export default async function MessagesPage() {
                 <ButtonLink href="/portal/messages/sent" variant="ghost">Sent</ButtonLink>
               </>
             )}
+            {ctx.tenantId && canAnywhere(ctx, "communication.forms") && (
+              <ButtonLink href="/portal/messages/forms" variant="ghost">Forms and surveys</ButtonLink>
+            )}
             {ctx.tenantId && (
               <ButtonLink href="/portal/preferences" variant="ghost">
                 Preferences
@@ -43,6 +60,12 @@ export default async function MessagesPage() {
           </div>
         }
       />
+
+      {pendingForms.length > 0 && (
+        <Link href="/portal/forms" className="mb-4 block rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200 hover:bg-amber-100">
+          <strong>Forms to complete:</strong> {pendingForms.map((p) => p.form.title).join(", ")}. Open them to respond.
+        </Link>
+      )}
 
       {messages.length === 0 ? (
         <EmptyState

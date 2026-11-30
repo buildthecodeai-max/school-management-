@@ -4,6 +4,7 @@ import { useActionState, useEffect, useState, startTransition } from "react";
 import Link from "next/link";
 import { composeAnnouncement, type ComposeState } from "./actions";
 import { inputCls, labelCls } from "@/components/ActionForm";
+import { AudiencePicker } from "@/components/AudiencePicker";
 
 type Opt = { id: string; label: string };
 
@@ -23,7 +24,6 @@ export function ComposeForm({
   // Any edit after a preview makes it stale: the sender has to preview again before sending.
   const stale = () => setPreviewed(null);
   const toggleGroup = (g: string) => setGroups((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g]));
-  const wantsFamily = groups.includes("GUARDIANS") || groups.includes("STUDENTS");
 
   function submit(mode: "preview" | "send", e: React.MouseEvent<HTMLButtonElement>) {
     e.preventDefault();
@@ -40,9 +40,6 @@ export function ComposeForm({
   }, [state]);
 
   const cb = "mt-0.5 h-4 w-4 rounded border-slate-300";
-  const box = (name: string, o: Opt) => (
-    <label key={o.id} className="flex items-start gap-2 text-sm"><input type="checkbox" name={name} value={o.id} className={cb} />{o.label}</label>
-  );
 
   if (state.ok && state.announcementId) {
     return (
@@ -90,28 +87,7 @@ export function ComposeForm({
         )}
       </div>
 
-      <div className="card space-y-4 p-5">
-        <h3 className="font-semibold">Who should receive it</h3>
-        <div className="flex flex-wrap gap-5">
-          {([["STAFF", "Staff"], ["GUARDIANS", "Parents and guardians"], ["STUDENTS", "Students"]] as const).map(([g, l]) => (
-            <label key={g} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="groups" value={g} checked={groups.includes(g)} onChange={() => toggleGroup(g)} className={cb} />{l}
-            </label>
-          ))}
-        </div>
-        {campuses.length > 1 && (
-          <fieldset><legend className={labelCls}>Campuses (none ticked = all of yours)</legend><div className="flex flex-wrap gap-4">{campuses.map((c) => box("campusIds", c))}</div></fieldset>
-        )}
-        {wantsFamily && grades.length > 0 && (
-          <fieldset><legend className={labelCls}>Grades (none ticked = all)</legend><div className="flex flex-wrap gap-4">{grades.map((g) => box("gradeLevelIds", g))}</div></fieldset>
-        )}
-        {wantsFamily && sections.length > 0 && (
-          <fieldset><legend className={labelCls}>Classes (none ticked = all)</legend><div className="flex flex-wrap gap-4">{sections.map((s) => box("sectionIds", s))}</div></fieldset>
-        )}
-        {groups.includes("STAFF") && roles.length > 0 && (
-          <fieldset><legend className={labelCls}>Staff roles (none ticked = all staff)</legend><div className="flex flex-wrap gap-4">{roles.map((r) => box("roleIds", r))}</div></fieldset>
-        )}
-      </div>
+      <AudiencePicker groups={groups} onToggleGroup={toggleGroup} campuses={campuses} grades={grades} sections={sections} roles={roles} />
 
       {state.error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-inset ring-red-200">{state.error}</p>}
 

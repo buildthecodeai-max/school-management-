@@ -64,7 +64,7 @@ exists without a screen are covered by Phase J.
 | D.5 timetable substitutions | 🟡 | Substitute assignment done; depends on timetable slots that no screen can create |
 | E.1 announcement composer | ✅ | `messages/compose`: audience by group, campus, grade, class and staff role; preview before send; sent list and delivery board |
 | E.2 events / notices / newsletters | 🟡 | Calendar events only |
-| E.3 forms / surveys / consent | ⬜ | |
+| E.3 forms / surveys / consent | ✅ | `Form`, `FormRecipient`, `FormResponse`; builder, audience preview, per-child consent, anonymous surveys, results and CSV. No file uploads, conditional questions or signatures |
 | E.4 emergency broadcast | ✅ | Own permission (`communication.emergency`), reason + confirmation, SMS/email/push past opt-outs and quiet hours, audited, per-recipient delivery board |
 | E.5 student portal, E.7 applicant/alumni portals, E.8 service requests | ⬜ | |
 | E.6 guardian child switcher | ⬜ | Guardian dashboard lists all children on one page |

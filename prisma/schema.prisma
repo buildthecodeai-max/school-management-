@@ -1177,23 +1177,26 @@ enum InvoiceStatus {
 }
 
 model Invoice {
-  id             String        @id @default(cuid())
-  tenantId       String
-  campusId       String
-  studentId      String
-  feeStructureId String?
-  number         String
-  periodLabel    String
-  issueDate      DateTime      @default(now())
-  dueDate        DateTime
-  subtotal       Int           @default(0)
-  discountTotal  Int           @default(0)
-  taxTotal       Int           @default(0)
-  total          Int           @default(0)
-  balance        Int           @default(0)
-  status         InvoiceStatus @default(OPEN)
-  sourceRunId    String?
-  createdAt      DateTime      @default(now())
+  id               String        @id @default(cuid())
+  tenantId         String
+  campusId         String
+  studentId        String
+  feeStructureId   String?
+  number           String
+  periodLabel      String
+  issueDate        DateTime      @default(now())
+  dueDate          DateTime
+  subtotal         Int           @default(0)
+  discountTotal    Int           @default(0)
+  taxTotal         Int           @default(0)
+  total            Int           @default(0)
+  balance          Int           @default(0)
+  status           InvoiceStatus @default(OPEN)
+  sourceRunId      String?
+  // Set when the one-off late fee is added; the conditional claim on this column
+  // is what stops two concurrent runs from charging the same invoice twice.
+  lateFeeAppliedAt DateTime?
+  createdAt        DateTime      @default(now())
 
   student     Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
   structure   FeeStructure? @relation(fields: [feeStructureId], references: [id])

@@ -72,6 +72,7 @@ export default async function FeesDashboardPage() {
             <ButtonLink href="/portal/fees/structures" variant="ghost">
               {tr("Fee structures")}
             </ButtonLink>
+            {canBill && <ButtonLink href="/portal/fees/late-fees" variant="ghost">{tr("Late fees")}</ButtonLink>}
             {canBill && <ButtonLink href="/portal/fees/billing">{tr("Run billing")}</ButtonLink>}
           </div>
         }

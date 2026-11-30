@@ -1,6 +1,7 @@
 import { requirePermission } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
-import { PageHeader, Card, Badge, StatCard } from "@/components/ui";
+import { PageHeader, Card, Badge } from "@/components/ui";
+import { getUsageSummary } from "@/lib/entitlements";
 
 export default async function BillingPage() {
   const ctx = await requirePermission("billing.read");
@@ -10,14 +11,9 @@ export default async function BillingPage() {
     include: { plan: true },
   });
 
-  const [studentCount, campusCount] = await Promise.all([
-    prisma.enrollment.count({
-      where: { tenantId: ctx.tenantId!, status: "ACTIVE" },
-    }),
-    prisma.campus.count({
-      where: { tenantId: ctx.tenantId!, status: "ACTIVE" },
-    }),
-  ]);
+  // Same counts and the same (plan-version aware) limits the creation guards use,
+  // so this page can never disagree with the error a user gets when blocked.
+  const usage = await getUsageSummary(ctx.tenantId!);
 
   if (!sub) {
     return (
@@ -32,14 +28,13 @@ export default async function BillingPage() {
     );
   }
 
-  const studentPct = Math.min(
-    100,
-    Math.round((studentCount / sub.plan.maxStudents) * 100),
-  );
-  const campusPct = Math.min(
-    100,
-    Math.round((campusCount / sub.plan.maxCampuses) * 100),
-  );
+  const meters = [
+    { label: "Students", ...usage.students },
+    { label: "Campuses", ...usage.campuses },
+    { label: "Staff", ...usage.staff },
+  ];
+  const over = meters.filter((m) => m.used > m.limit);
+  const near = meters.filter((m) => m.used <= m.limit && Number.isFinite(m.limit) && m.used / m.limit >= 0.9);
 
   return (
     <div>
@@ -61,7 +56,18 @@ export default async function BillingPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {over.length > 0 && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Over plan limit: {over.map((m) => `${m.label} ${m.used.toLocaleString()} of ${m.limit.toLocaleString()}`).join(", ")}. Existing records are kept, but you cannot add more until you upgrade or free up space. Contact your account manager to change plan.
+        </div>
+      )}
+      {over.length === 0 && near.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Approaching plan limit: {near.map((m) => `${m.label} ${m.used.toLocaleString()} of ${m.limit.toLocaleString()}`).join(", ")}.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <p className="text-sm text-[color:var(--color-muted)]">Current plan</p>
           <p className="mt-1 text-2xl font-semibold">{sub.plan.name}</p>
@@ -79,18 +85,11 @@ export default async function BillingPage() {
           </p>
         </Card>
 
-        <UsageCard
-          label="Students"
-          used={studentCount}
-          limit={sub.plan.maxStudents}
-          pct={studentPct}
-        />
-        <UsageCard
-          label="Campuses"
-          used={campusCount}
-          limit={sub.plan.maxCampuses}
-          pct={campusPct}
-        />
+        <div className="space-y-4">
+          {meters.map((m) => (
+            <UsageCard key={m.label} label={m.label} used={m.used} limit={m.limit} />
+          ))}
+        </div>
       </div>
 
       <div className="mt-6">
@@ -113,34 +112,25 @@ export default async function BillingPage() {
   );
 }
 
-function UsageCard({
-  label,
-  used,
-  limit,
-  pct,
-}: {
-  label: string;
-  used: number;
-  limit: number;
-  pct: number;
-}) {
-  const tone = pct >= 90 ? "amber" : "green";
+function UsageCard({ label, used, limit }: { label: string; used: number; limit: number }) {
+  const unlimited = !Number.isFinite(limit);
+  const pct = unlimited ? 0 : limit <= 0 ? 100 : Math.min(100, Math.round((used / limit) * 100));
+  const tone = used > limit ? "bg-red-500" : pct >= 90 ? "bg-amber-500" : "bg-green-500";
   return (
     <div className="card p-5">
       <div className="flex items-baseline justify-between">
         <p className="text-sm text-[color:var(--color-muted)]">{label}</p>
         <p className="text-sm font-medium">
-          {used.toLocaleString()} / {limit.toLocaleString()}
+          {used.toLocaleString()} / {unlimited ? "Unlimited" : limit.toLocaleString()}
         </p>
       </div>
-      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-        <div
-          className={`h-full rounded-full ${tone === "amber" ? "bg-amber-500" : "bg-green-500"}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      {!unlimited && (
+        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
+        </div>
+      )}
       <p className="mt-2 text-xs text-[color:var(--color-muted)]">
-        {pct}% of plan limit used
+        {unlimited ? "No limit on this plan" : `${pct}% of plan limit used`}
       </p>
     </div>
   );

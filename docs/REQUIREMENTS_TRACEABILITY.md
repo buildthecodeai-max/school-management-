@@ -115,6 +115,7 @@ plan that already exists. Exam scheduling (EXM-002) is usable; competency rating
 | ID | Requirement | Status | Where |
 | --- | --- | --- | --- |
 | FEE-001 | Fee heads, structures, schedules, discounts/scholarships, taxes, campus applicability; preview before activation; installment plans | 🟡 | Heads and structures are managed at `portal/fees/structures` (`FeeHeadManager`, `FeeStructureBuilder`); billing preview; `buildInstallmentSchedule()` makes `postBillingRun` generate per-installment invoices when `maxInstallments > 1`. No screen assigns a structure or discount to a student (`StudentFeeAssignment` has no creation path), so per-student concessions cannot be set |
+| FEE-LATE | Automatic late fees (grace period, once per invoice, preview before commit) | ✅ | `lib/late-fees.ts` (rules), `lib/late-fees-server.ts` (`previewLateFees`, `applyLateFees`, `chargeLateFee`), screen `portal/fees/late-fees`, nightly `api/internal/cron/late-fees` for campuses that opt in. Unit, integration (including the once-only claim) and E2E tests |
 | FEE-002 | Assign fees, generate invoices/statements/receipts with unique numbering; posting idempotent & reconciles | ✅ | `postBillingRun` (idempotent per student+structure+period), `Invoice`/`InvoiceLine` |
 | FEE-003 | Accept cash/bank/card/wallet/cheque/gateway/imported payments | 🟡 | `recordPayment` + `Allocation` work from the student and invoice pages (cash, bank, card, wallet, cheque, online gateway). The inbound gateway webhook (phase 13, `lib/gateway-webhooks.ts`) posts and allocates receipts automatically. Bank statement import (`importBankStatement`, CSV into `BankStatementLine`) has no screen |
 | FEE-004 | Partial/overpayment/advance/refunds/reversals/waivers/write-offs/plans; sensitive adjustments need reason + approval | 🟡 | Partial and advance payments, credit notes, write-offs and payment plans work from the invoice page (reason required, `fee.adjust`, separation of duties verified). Refunds: `issueRefund` records an approval request but nothing resolves it (see IAM-003) |
@@ -188,7 +189,7 @@ Safeguarding. Dedicated `safeguardingOfficerRole` seeded for demo.
 | ID | Requirement | Status | Where |
 | --- | --- | --- | --- |
 | BIL-001 | Versioned plans/prices/entitlements | ✅ | `Plan`/`Subscription`/`PlanVersion` (effectiveFrom, priceCents, limits JSON) |
-| BIL-002 | Server-side entitlement/limit evaluation w/ preview | ✅ | `lib/entitlements.ts::assertWithinLimit()` — wired into enrollment creation (`admissions/actions.ts`); usage vs limit shown on billing page |
+| BIL-002 | Server-side entitlement/limit evaluation w/ preview | ✅ | `lib/entitlements.ts::assertWithinLimit()` — wired into every student path (admissions, import, API, re-enrolment) and campus creation; the billing page reads the same `getUsageSummary` so it cannot disagree with the guard. `tests/integration/entitlements.test.ts` |
 | BIL-007 | Customer billing portal | 🟡 | `portal/billing` shows the plan, entitlements and usage against limits (read-only). There is no upgrade or payment flow: plan and subscription changes are made by platform operators |
 
 ## §14 Data model / §17 Security

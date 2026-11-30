@@ -306,13 +306,14 @@ needs a small adapter that maps its payload to this shape.
 
 ### Scheduled jobs
 
-Two endpoints need an external scheduler (Vercel Cron, system cron, and so on). Call them with
+Three endpoints need an external scheduler (Vercel Cron, system cron, and so on). Call them with
 `GET` and `Authorization: Bearer $CRON_SECRET`:
 
 | Endpoint | Job |
 | --- | --- |
 | `/api/internal/cron/digest-notifications` | Daily digest of each user's unread messages |
 | `/api/internal/cron/document-expiry` | Reminders for student documents that are about to expire |
+| `/api/internal/cron/late-fees` | Adds the late fee to overdue invoices, only for campuses that set Settings → Fees → "Add late fees automatically" to 1. Every other campus uses Fees → Late fees (preview, then confirm) |
 
 ---
 

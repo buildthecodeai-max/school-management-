@@ -14,10 +14,10 @@ This report covers the work from commit `de7986a` to `5888a52` (11 commits chang
 | --- | --- |
 | `npx tsc --noEmit` | clean |
 | `next build` | compiles |
-| Unit tests (`npm test`) | 152 passed, 25 files |
-| Integration tests (real Postgres, throwaway tenants) | 157 passed, 27 files, stable over repeated runs |
+| Unit tests (`npm test`) | 174 passed, 27 files |
+| Integration tests (real Postgres, throwaway tenants) | 184 passed, 30 files |
 | Browser checks | Read-only passes over the new screens against the demo school, as the owner, campus admin and parent |
-| End-to-end (Playwright) | 33 passed on a disposable database built from the migrations and seed, with its own server. Running it found two real defects in the interface (the attendance register lost its save confirmation; the emergency confirmation box reset the preview), both fixed. Specs 10–13 drive transport, inventory, library, health and safeguarding through their screens (vehicle to trip record; item to purchase order to second-person requisition approval; book to loan to reservation to late fine; health record to incident; safeguarding case to closure and reopening) and found no defects in those modules. The fees specs are page-load checks only; they do not exercise payments |
+| End-to-end (Playwright) | 35 passed on a disposable database built from the migrations and seed, with its own server. Running it found two real defects in the interface (the attendance register lost its save confirmation; the emergency confirmation box reset the preview), both fixed. Specs 10–13 drive transport, inventory, library, health and safeguarding through their screens (vehicle to trip record; item to purchase order to second-person requisition approval; book to loan to reservation to late fine; health record to incident; safeguarding case to closure and reopening) and found no defects in those modules. Spec 14 drives late fees (preview, confirm, charged once). The other fees specs are page-load checks; they do not exercise payments |
 
 What "verified" does and does not mean here: every server action has integration tests that call
 it as different users and check permissions, validation, persistence, audit entries and
@@ -39,6 +39,8 @@ proven by the integration tests only. Nothing was written to the development dat
 - **Family portal** for guardians and students, with privacy rules.
 - **School-owner user and role management** (IAM-001): add people by one-time invite link, grant and revoke roles within the manager's own rights, disable and sign out, effective-access preview, custom roles from the permission catalog with escalation, lockout and built-in-role protections.
 - **Forms, surveys and consent requests** (E.3): a builder (six question types, optional closing date), the same audience preview as announcements, anonymous surveys, one answer per child for consent, answer-once enforcement, reminders, close, results by question, per-person decisions and a CSV export. Recipients answer from Messages → Forms to complete.
+- **Late fees** (FEE): Fees → Late fees previews the invoices of one campus that are unpaid after the grace period and adds the late fee once the finance officer confirms the count they saw. Amount, grace period and an automatic mode come from the campus settings; a fee of 0 switches it off. Each invoice is charged at most once (a conditional claim on `Invoice.lateFeeAppliedAt`, tested with the claim removed to prove the test fails), invoices on an active payment plan are skipped, guardians who are financially responsible are notified, and the run is audited. The automatic mode is a nightly cron endpoint that only touches campuses that opted in. The late fee is a normal invoice line on a "Late fee" fee head, so reports, balances and payments treat it like any other charge; its GL code is blank until finance sets one (the journal export shows `UNASSIGNED`), and the journal dates it with the invoice, not the day it was added.
+- **Plan limits and usage** (BIL-002): the billing page now reads the same counts and plan-version limits as the guards that block creation (it used to count only active enrolments and ignore plan versions), shows staff, and warns when a school is near or over a limit. `lib/entitlements.ts` had no tests; it now has six.
 - **Regression guards** that fail the test run on the mistake classes that caused most of the defects below.
 
 ## Partially completed
@@ -46,7 +48,7 @@ proven by the integration tests only. Nothing was written to the development dat
 | Area | What exists | What is missing |
 | --- | --- | --- |
 | Attendance | Daily registers, reports, amendments | Period / subject registers, trend charts |
-| Fees | Everything above | Online payment, automatic late fees, Excel export of fee reports (CSV only), approval step for payment reversal |
+| Fees | Everything above, plus late fees (see below) | Online payment, Excel export of fee reports (CSV only), approval step for payment reversal |
 | Report cards | Printable HTML, ratings | PDF generation, template editor, per-section bulk print |
 | Exams | Workflow, schedules (not re-reviewed) | Accommodations, grade promotion decisions from results |
 | Dashboards | Role-aware dashboards existed | Not reworked in this pass; new modules have no dashboard tiles |
@@ -56,7 +58,7 @@ proven by the integration tests only. Nothing was written to the development dat
 
 ## Not done
 
-- Newsletters and notices (E.2), form file uploads and conditional questions, scheduled and attachment-bearing announcements, subscription upgrade flow, usage metering and dunning (B.3–B.9), homeschool, native mobile, offline editions.
+- Newsletters and notices (E.2), form file uploads and conditional questions, scheduled and attachment-bearing announcements, subscription upgrade flow, period usage snapshots and dunning (B.3–B.9), homeschool, native mobile, offline editions.
 - Non-functional evidence: load, accessibility, restore drills, observability.
 - Student photos and ID generation, emergency contact management, teacher and staff document upload.
 - Seed data for the new modules (the demo school has none for transport, library, inventory, health, safeguarding).

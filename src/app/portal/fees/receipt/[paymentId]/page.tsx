@@ -8,6 +8,7 @@ import { formatDay } from "@/lib/attendance";
 import { Badge } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 import { ActionForm, inputCls } from "@/components/ActionForm";
+import { effectiveSetting } from "@/lib/settings";
 import { reversePayment } from "../../payment-actions";
 
 export const metadata = { title: "Payment receipt" };
@@ -32,6 +33,10 @@ export default async function PaymentReceiptPage({ params }: { params: Promise<{
   const unapplied = payment.amount - applied;
   const reversed = payment.status === "REVERSED";
   const canReverse = payment.status === "CONFIRMED" && canForCampus(ctx, "fee.adjust", payment.campusId);
+  const waiting = canReverse
+    ? await prisma.approvalRequest.findFirst({ where: { tenantId: ctx.tenantId!, requestType: "fee.payment.reverse", referenceId: payment.id, status: "PENDING" } })
+    : null;
+  const needsApproval = canReverse && (await effectiveSetting(ctx.tenantId!, payment.campusId, "fees.reversalNeedsApproval")) !== "0";
 
   return (
     <div className="mx-auto max-w-xl">
@@ -80,11 +85,17 @@ export default async function PaymentReceiptPage({ params }: { params: Promise<{
         {payment.note && <p className="mt-3 text-xs text-[color:var(--color-muted)]">{payment.note}</p>}
       </div>
 
-      {canReverse && (
+      {canReverse && waiting && (
+        <div className="card mt-6 p-5 print:hidden" data-testid="reversal-waiting">
+          <h3 className="mb-2 text-sm font-semibold">Reversal waiting for approval</h3>
+          <p className="text-xs text-[color:var(--color-muted)]">Requested on {waiting.createdAt.toLocaleDateString()}. Another person with fee-adjustment rights decides it under Approvals. Nothing has changed on this receipt yet.</p>
+        </div>
+      )}
+      {canReverse && !waiting && (
         <div className="card mt-6 p-5 print:hidden">
-          <h3 className="mb-2 text-sm font-semibold">Reverse this payment</h3>
-          <p className="mb-3 text-xs text-[color:var(--color-muted)]">Use for a bounced cheque, a wrong amount or a duplicate. Invoices it settled will reopen. This is recorded in the audit log.</p>
-          <ActionForm action={reversePayment} submit="Reverse payment" variant="danger" confirmText="Reverse this payment? Invoices it settled will reopen." className="flex flex-wrap items-end gap-2">
+          <h3 className="mb-2 text-sm font-semibold">{needsApproval ? "Request a reversal of this payment" : "Reverse this payment"}</h3>
+          <p className="mb-3 text-xs text-[color:var(--color-muted)]">Use for a bounced cheque, a wrong amount or a duplicate. Invoices it settled will reopen. {needsApproval ? "A second person must approve it before anything changes." : ""} This is recorded in the audit log.</p>
+          <ActionForm action={reversePayment} submit={needsApproval ? "Request reversal" : "Reverse payment"} variant="danger" confirmText={needsApproval ? "Send this reversal for approval?" : "Reverse this payment? Invoices it settled will reopen."} className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="paymentId" value={payment.id} />
             <input name="reason" required minLength={5} maxLength={300} placeholder="Reason" className={inputCls} />
           </ActionForm>

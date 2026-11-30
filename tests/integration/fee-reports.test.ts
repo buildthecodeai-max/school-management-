@@ -43,6 +43,8 @@ describe("fee reports and payment reversal", () => {
     clerk = await authContextFor((await makeUser({ tenantId, permissions: ["fee.read"], scope: "CAMPUS", campusId })).id);
     otherAdjuster = await authContextFor((await makeUser({ tenantId, permissions: ["fee.read", "fee.adjust"], scope: "CAMPUS", campusId: otherCampus })).id);
     payBig = payB;
+    // This file tests the direct path (a school with one finance administrator); the approval path is in payment-reversal-approval.test.ts.
+    await prisma.orgSetting.create({ data: { tenantId, key: "fees.reversalNeedsApproval", value: "0" } });
   });
   afterAll(cleanupAll);
 

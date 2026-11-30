@@ -7,6 +7,7 @@ import { notify } from "@/lib/notify";
 import { canForCampus, requireUser } from "@/lib/rbac";
 import { APPROVAL_PERMISSION } from "@/lib/approval-types";
 import { refundableCredit } from "@/lib/refunds";
+import { executeReversal, ReversalBlocked, REVERSAL_REQUEST_TYPE } from "@/lib/payment-reversal";
 
 export interface ApprovalState {
   ok?: boolean;
@@ -31,8 +32,17 @@ export async function decideApproval(_p: ApprovalState, f: FormData): Promise<Ap
   if (decision === "REJECTED" && !note) return { error: "Give a reason when rejecting." };
 
   const payload = req.payload as Record<string, unknown>;
+  let reversed: Awaited<ReturnType<typeof executeReversal>> | null = null;
   try {
   await prisma.$transaction(async (tx) => {
+    // Claim the request first: of two people deciding at once, only one proceeds, so an
+    // approval can never execute twice.
+    const claim = await tx.approvalRequest.updateMany({ where: { id: req.id, status: "PENDING" }, data: { status: decision, decisionNote: note || null, decidedAt: new Date() } });
+    if (claim.count === 0) throw new Error("ALREADY_DECIDED");
+    if (decision === "APPROVED" && req.requestType === REVERSAL_REQUEST_TYPE) {
+      const { paymentId, reason } = payload as { paymentId: string; reason: string };
+      reversed = await executeReversal(tx, { tenantId: req.tenantId, paymentId, reason: `${reason} (approved by another person)` });
+    }
     if (decision === "APPROVED" && req.requestType === "fee.adjust") {
       const { studentId, amount, method, reason } = payload as { studentId: string; amount: number; method: string; reason: string };
       // The credit may have been used since the request was made.
@@ -42,13 +52,24 @@ export async function decideApproval(_p: ApprovalState, f: FormData): Promise<Ap
     if (req.requestType === "inventory.requisition" && req.referenceId) {
       await tx.requisition.updateMany({ where: { id: req.referenceId, tenantId: req.tenantId }, data: { status: decision } });
     }
-    await tx.approvalRequest.update({ where: { id: req.id }, data: { status: decision, decisionNote: note || null, decidedAt: new Date() } });
   });
   } catch (e) {
+    if (e instanceof ReversalBlocked) return { error: `${e.message} Reject the request instead.` };
+    if (e instanceof Error && e.message === "ALREADY_DECIDED") return { error: "Someone else has just decided this request." };
     if (e instanceof Error && e.message === "NO_CREDIT") return { error: "The student no longer has enough unapplied credit for this refund. Reject the request." };
     throw e;
   }
 
+  if (reversed) {
+    const done = reversed as Awaited<ReturnType<typeof executeReversal>>;
+    await audit({
+      tenantId: req.tenantId, actorUserId: ctx.user.id, action: "fee.payment.reversed", targetType: "Payment", targetId: done.id,
+      campusId: done.campusId, scopeType: "CAMPUS",
+      metadata: { number: done.number, amount: done.amount, reason: String(payload.reason ?? ""), approvalRequestId: req.id, requestedByUserId: req.requestedByUserId, allocations: done.allocations.map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })) },
+    });
+    revalidatePath(`/portal/fees/receipt/${done.id}`);
+    revalidatePath("/portal/fees");
+  }
   await audit({
     tenantId: req.tenantId,
     actorUserId: ctx.user.id,

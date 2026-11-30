@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireUser, canForCampus } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
-import { recomputeInvoice } from "@/lib/finance-server";
+import { effectiveSetting } from "@/lib/settings";
+import { requestApproval } from "@/lib/approvals";
+import { executeReversal, ReversalBlocked, REVERSAL_REQUEST_TYPE } from "@/lib/payment-reversal";
 import { formatMoney } from "@/lib/money";
 
 export interface PaymentActionState {
@@ -13,12 +15,13 @@ export interface PaymentActionState {
   message?: string;
 }
 
-class Blocked extends Error {}
-
 /**
  * Reverse a confirmed payment (bounced cheque, wrong amount, duplicate). The
  * receipt number stays on record as REVERSED; the invoices it settled reopen.
- * Needs fee.adjust on the payment's campus and a written reason.
+ * Needs fee.adjust on the payment's campus and a written reason. By default a
+ * second person with the same right must approve it (Settings → Fees → "Payment
+ * reversals need a second approver"); a school with one finance administrator
+ * can switch that off, and the choice is itself a recorded setting change.
  */
 export async function reversePayment(_p: PaymentActionState, f: FormData): Promise<PaymentActionState> {
   const ctx = await requireUser();
@@ -33,26 +36,30 @@ export async function reversePayment(_p: PaymentActionState, f: FormData): Promi
   const reason = String(f.get("reason") ?? "").trim().slice(0, 300);
   if (reason.length < 5) return { error: "Give a reason (at least 5 characters)." };
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      // Claim first so a double click cannot reverse twice.
-      const claimed = await tx.payment.updateMany({ where: { id: payment.id, status: "CONFIRMED" }, data: { status: "REVERSED", note: `${payment.note ? payment.note + " | " : ""}Reversed: ${reason}` } });
-      if (claimed.count === 0) throw new Blocked("This payment was already reversed.");
-      await tx.allocation.deleteMany({ where: { paymentId: payment.id } });
-      for (const invoiceId of new Set(payment.allocations.map((a) => a.invoiceId))) await recomputeInvoice(tx, invoiceId);
-
-      // Money already handed back as a refund cannot be reversed away: the books would show negative credit.
-      const [paid, allocated, refunded] = await Promise.all([
-        tx.payment.aggregate({ where: { tenantId: ctx.tenantId!, studentId: payment.studentId, status: "CONFIRMED" }, _sum: { amount: true } }),
-        tx.allocation.aggregate({ where: { tenantId: ctx.tenantId!, payment: { studentId: payment.studentId, status: "CONFIRMED" } }, _sum: { amount: true } }),
-        tx.refund.aggregate({ where: { tenantId: ctx.tenantId!, studentId: payment.studentId }, _sum: { amount: true } }),
-      ]);
-      const credit = (paid._sum.amount ?? 0) - (allocated._sum.amount ?? 0) - (refunded._sum.amount ?? 0);
-      if (credit < 0)
-        throw new Blocked(`A refund of ${formatMoney(refunded._sum.amount ?? 0)} was already issued against this student's money, so this payment cannot be reversed without leaving the account negative.`);
+  if ((await effectiveSetting(ctx.tenantId!, payment.campusId, "fees.reversalNeedsApproval")) !== "0") {
+    const waiting = await prisma.approvalRequest.findFirst({
+      where: { tenantId: ctx.tenantId!, requestType: REVERSAL_REQUEST_TYPE, referenceId: payment.id, status: "PENDING" },
     });
+    if (waiting) return { error: "A reversal of this payment is already waiting for approval." };
+    await requestApproval({
+      tenantId: ctx.tenantId!,
+      campusId: payment.campusId,
+      requestType: REVERSAL_REQUEST_TYPE,
+      referenceType: "Payment",
+      referenceId: payment.id,
+      requestedByUserId: ctx.user.id,
+      payload: { paymentId: payment.id, number: payment.number, amount: payment.amount, studentId: payment.studentId, reason },
+      note: reason,
+    });
+    revalidatePath(`/portal/fees/receipt/${payment.id}`);
+    revalidatePath("/portal/approvals");
+    return { ok: true, message: `Reversal of receipt ${payment.number} (${formatMoney(payment.amount)}) sent for approval. Nothing changes until another approver agrees.` };
+  }
+
+  try {
+    await prisma.$transaction((tx) => executeReversal(tx, { tenantId: ctx.tenantId!, paymentId: payment.id, reason }));
   } catch (e) {
-    if (e instanceof Blocked) return { error: e.message };
+    if (e instanceof ReversalBlocked) return { error: e.message };
     throw e;
   }
 

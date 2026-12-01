@@ -436,11 +436,11 @@ export default async function StudentDetailPage({
             {(canFeeCollect || canFeeAdjust) && (
               <div className="mt-4 flex flex-wrap gap-6 border-t border-[color:var(--color-line)] pt-4">
                 {canFeeCollect && feeBalance > 0 && (
-                  <form action={recordPayment} className="flex items-end gap-2">
+                  <ActionForm action={recordPayment} submit="Record" pendingLabel="Recording…" className="flex flex-wrap items-end gap-2">
                     <input type="hidden" name="studentId" value={student.id} />
                     <div>
                       <label className="mb-1 block text-xs text-[color:var(--color-muted)]">Payment ($)</label>
-                      <input name="amount" type="number" step="0.01" defaultValue={(feeBalance / 100).toFixed(2)} className={inputCls} />
+                      <input name="amount" type="number" step="0.01" min="0.01" required defaultValue={(feeBalance / 100).toFixed(2)} className={inputCls} />
                     </div>
                     <select name="method" className={inputCls} defaultValue="CASH">
                       <option value="CASH">Cash</option>
@@ -448,23 +448,17 @@ export default async function StudentDetailPage({
                       <option value="CARD">Card</option>
                       <option value="GATEWAY">Gateway</option>
                     </select>
-                    <button className="rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-700">
-                      Record
-                    </button>
-                  </form>
+                  </ActionForm>
                 )}
                 {canFeeAdjust && (
-                  <form action={issueRefund} className="flex items-end gap-2">
+                  <ActionForm action={issueRefund} submit="Request refund" pendingLabel="Sending…" variant="ghost" className="flex flex-wrap items-end gap-2">
                     <input type="hidden" name="studentId" value={student.id} />
                     <div>
                       <label className="mb-1 block text-xs text-[color:var(--color-muted)]">Refund ($)</label>
-                      <input name="amount" type="number" step="0.01" className={inputCls} />
+                      <input name="amount" type="number" step="0.01" min="0.01" required className={inputCls} />
                     </div>
-                    <input name="reason" placeholder="Reason" className={inputCls} />
-                    <button className="rounded-lg bg-white px-3.5 py-2 text-sm font-medium ring-1 ring-inset ring-[color:var(--color-line)] hover:bg-slate-50">
-                      Refund
-                    </button>
-                  </form>
+                    <input name="reason" required minLength={5} maxLength={300} placeholder="Reason" className={inputCls} />
+                  </ActionForm>
                 )}
               </div>
             )}

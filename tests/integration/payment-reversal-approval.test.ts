@@ -116,7 +116,7 @@ describe("payment reversal needs a second approver", () => {
     await prisma.payment.create({ data: { tenantId, campusId, studentId, number: uid("R"), method: "CASH", amount: 50000, status: "CONFIRMED", receivedAt: new Date() } });
     const before = await prisma.refund.count({ where: { tenantId, studentId } });
     current = maker;
-    await issueRefund(fd({ studentId, amount: "10.00", reason: "Duplicate fee", method: "BANK" }));
+    await issueRefund({}, fd({ studentId, amount: "10.00", reason: "Duplicate fee", method: "BANK" }));
     const req = await prisma.approvalRequest.findFirstOrThrow({ where: { tenantId, requestType: "fee.adjust", status: "PENDING" }, orderBy: { createdAt: "desc" } });
 
     queue = [checker, checker2];

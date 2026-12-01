@@ -121,7 +121,7 @@ export default async function InvoiceDetailPage({
               <ul className="divide-y divide-[color:var(--color-line)] text-sm">
                 {invoice.allocations.map((a) => (
                   <li key={a.id} className="flex items-center justify-between py-2">
-                    <span>Payment {a.payment.number} · {a.payment.method}</span>
+                    <span>Payment <Link href={`/portal/fees/receipt/${a.payment.id}`} className="text-brand-700 hover:underline">{a.payment.number}</Link> · {a.payment.method}</span>
                     <span className="font-medium text-green-700">{formatMoney(a.amount)}</span>
                   </li>
                 ))}
@@ -140,11 +140,12 @@ export default async function InvoiceDetailPage({
           {invoice.balance > 0 && canCollect && (
             <Card>
               <h3 className="mb-3 font-semibold">Record payment</h3>
-              <form action={recordPayment} className="space-y-3">
+              <ActionForm action={recordPayment} submit="Record & allocate" pendingLabel="Recording…" className="space-y-3">
                 <input type="hidden" name="studentId" value={invoice.studentId} />
+                <input type="hidden" name="invoiceId" value={invoice.id} />
                 <div>
                   <label className={labelCls}>Amount ($)</label>
-                  <input name="amount" type="number" step="0.01" defaultValue={(invoice.balance / 100).toFixed(2)} className={input} />
+                  <input name="amount" type="number" step="0.01" min="0.01" required defaultValue={(invoice.balance / 100).toFixed(2)} className={input} />
                 </div>
                 <div>
                   <label className={labelCls}>Method</label>
@@ -161,13 +162,10 @@ export default async function InvoiceDetailPage({
                   <label className={labelCls}>Reference</label>
                   <input name="reference" className={input} placeholder="Optional" />
                 </div>
-                <button className="w-full rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
-                  Record &amp; allocate
-                </button>
                 <p className="text-xs text-[color:var(--color-muted)]">
                   Payment is allocated to open invoices oldest-first; any excess is held as advance credit.
                 </p>
-              </form>
+              </ActionForm>
             </Card>
           )}
 

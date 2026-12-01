@@ -9,12 +9,13 @@ import { notify } from "@/lib/notify";
 import { formatMoney, toCents } from "@/lib/money";
 import { refundableCredit } from "@/lib/refunds";
 import { effectiveSetting } from "@/lib/settings";
+import { ENROLLED_STATUSES } from "@/lib/entitlements";
 import { applyCreditNote, AdjustmentBlocked, ADJUSTMENT_REQUEST_TYPE } from "@/lib/adjustments";
 import {
   computeInvoiceFromStructure,
   buildInstallmentSchedule,
   nextInvoiceNumber,
-  nextPaymentNumber,
+  postPayment,
   invNo,
   rcpNo,
   recomputeInvoice,
@@ -328,82 +329,63 @@ export async function postBillingRun(formData: FormData) {
 
 // ---- Payments (FEE-003/004) ----------------------------------------------
 
-export async function recordPayment(formData: FormData) {
-  const ctx = await requireUser();
-  const studentId = String(formData.get("studentId"));
-  const method = String(formData.get("method") || "CASH") as never;
-  const amount = toCents(String(formData.get("amount") || "0"));
-  const reference = String(formData.get("reference") || "");
-  if (amount <= 0) throw new Error("Enter a positive amount.");
+export type PaymentState = { ok?: boolean; error?: string; message?: string };
 
-  const student = await prisma.student.findFirst({
-    where: { id: studentId, tenantId: ctx.tenantId! },
-    include: {
-      enrollments: { where: { status: "ACTIVE" }, take: 1 },
-    },
+const PAYMENT_METHODS = ["CASH", "BANK", "CARD", "WALLET", "CHEQUE", "GATEWAY"] as const;
+
+// The campus a student is billed at: the one on the invoice being paid, otherwise the
+// campus of their current enrolment (a transferred-in student counts as enrolled).
+async function billingCampusFor(tenantId: string, studentId: string, invoiceCampusId: string | null) {
+  if (invoiceCampusId) return invoiceCampusId;
+  const e = await prisma.enrollment.findFirst({
+    where: { tenantId, studentId, status: { in: [...ENROLLED_STATUSES] } },
+    orderBy: { startDate: "desc" },
+    select: { campusId: true },
   });
-  if (!student) throw new Error("Student not found");
-  const campusId = student.enrollments[0]?.campusId;
-  if (!campusId) throw new Error("Student has no active enrollment.");
-  if (!canForCampus(ctx, "fee.collect", campusId))
-    throw new Error("You cannot collect payments for this campus.");
+  return e?.campusId ?? null;
+}
 
-  const rcpPrefix = await effectiveSetting(ctx.tenantId!, campusId, "receipt.prefix");
-  const seq = await nextPaymentNumber(ctx.tenantId!);
+export async function recordPayment(_p: PaymentState, formData: FormData): Promise<PaymentState> {
+  const ctx = await requireUser();
+  const method = String(formData.get("method") ?? "CASH");
+  if (!(PAYMENT_METHODS as readonly string[]).includes(method)) return { error: "Choose a payment method." };
+  const amount = toCents(String(formData.get("amount") ?? "0"));
+  if (!Number.isInteger(amount) || amount <= 0) return { error: "Enter a positive amount." };
+  if (amount > 100_000_000) return { error: "That amount is unreasonably large. Check it and try again." };
+  const reference = String(formData.get("reference") ?? "").trim().slice(0, 100);
 
-  await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.create({
-      data: {
-        tenantId: ctx.tenantId!,
-        campusId,
-        studentId,
-        number: rcpNo(seq, rcpPrefix),
-        method,
-        amount,
-        reference: reference || null,
-        status: "CONFIRMED",
-        collectedByUserId: ctx.user.id,
-      },
-    });
+  const studentId = String(formData.get("studentId") ?? "");
+  const student = await prisma.student.findFirst({ where: { id: studentId, tenantId: ctx.tenantId! }, select: { id: true } });
+  if (!student) return { error: "Student not found." };
 
-    // Allocate FIFO against open invoices (oldest due first).
-    const openInvoices = await tx.invoice.findMany({
-      where: { studentId, status: { in: ["OPEN", "PARTIAL"] } },
-      orderBy: { dueDate: "asc" },
-    });
-    let remaining = amount;
-    for (const inv of openInvoices) {
-      if (remaining <= 0) break;
-      const apply = Math.min(remaining, inv.balance);
-      if (apply <= 0) continue;
-      await tx.allocation.create({
-        data: {
-          tenantId: ctx.tenantId!,
-          paymentId: payment.id,
-          invoiceId: inv.id,
-          amount: apply,
-        },
-      });
-      remaining -= apply;
-      await recomputeInvoice(tx, inv.id);
-    }
-    // `remaining` stays as an unallocated advance/credit on the payment.
+  const invoiceId = String(formData.get("invoiceId") ?? "");
+  const invoice = invoiceId ? await prisma.invoice.findFirst({ where: { id: invoiceId, tenantId: ctx.tenantId!, studentId } }) : null;
+  if (invoiceId && !invoice) return { error: "Invoice not found for this student." };
+
+  const campusId = await billingCampusFor(ctx.tenantId!, studentId, invoice?.campusId ?? null);
+  if (!campusId) return { error: "Student has no current enrolment, so there is no campus to record the payment against." };
+  if (!canForCampus(ctx, "fee.collect", campusId)) return { error: "You cannot collect payments for this campus." };
+
+  const posted = await postPayment({
+    tenantId: ctx.tenantId!, campusId, studentId, method: method as never, amount,
+    prefix: await effectiveSetting(ctx.tenantId!, campusId, "receipt.prefix"),
+    reference: reference || null, collectedByUserId: ctx.user.id, preferInvoiceId: invoice?.id,
   });
 
   await audit({
-    tenantId: ctx.tenantId,
-    actorUserId: ctx.user.id,
-    action: "fee.payment.record",
-    targetType: "Student",
-    targetId: studentId,
-    campusId,
-    scopeType: "CAMPUS",
-    metadata: { amount, method },
+    tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: "fee.payment.record", targetType: "Student", targetId: studentId,
+    campusId, scopeType: "CAMPUS",
+    metadata: { amount, method, number: posted.number, applied: posted.applied, credit: posted.credit },
   });
 
   revalidatePath(`/portal/students/${studentId}`);
   revalidatePath("/portal/fees");
   revalidatePath("/portal/fees/invoices");
+  if (invoice) revalidatePath(`/portal/fees/invoices/${invoice.id}`);
+  return {
+    ok: true,
+    message: `Receipt ${posted.number}: ${formatMoney(amount)} recorded, ${formatMoney(posted.applied)} applied to ${posted.invoices} invoice${posted.invoices === 1 ? "" : "s"}${posted.credit > 0 ? `, ${formatMoney(posted.credit)} held as credit` : ""}.`,
+  };
 }
 
 // ---- Adjustments — separation of duties (FEE-004, IAM-003) ---------------
@@ -548,27 +530,25 @@ export async function createPaymentPlan(formData: FormData) {
 // IAM-003: issueRefund now routes through maker-checker.
 // The submitter creates an ApprovalRequest; a separate approveRefund action
 // executes the actual Refund row once approved.
-export async function issueRefund(formData: FormData) {
+export async function issueRefund(_p: PaymentState, formData: FormData): Promise<PaymentState> {
   const ctx = await requireUser();
-  const studentId = String(formData.get("studentId"));
-  const amount = toCents(String(formData.get("amount") || "0"));
-  const reason = String(formData.get("reason") || "").trim();
-  const method = String(formData.get("method") || "BANK");
-  if (amount <= 0) throw new Error("Enter a positive amount.");
-  if (!reason) throw new Error("A reason is required for refunds.");
+  const studentId = String(formData.get("studentId") ?? "");
+  const amount = toCents(String(formData.get("amount") ?? "0"));
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
+  const method = String(formData.get("method") ?? "BANK");
+  if (!Number.isInteger(amount) || amount <= 0) return { error: "Enter a positive amount." };
+  if (reason.length < 5) return { error: "Give a reason (at least 5 characters)." };
+  if (!(PAYMENT_METHODS as readonly string[]).includes(method)) return { error: "Choose a refund method." };
 
-  const student = await prisma.student.findFirst({
-    where: { id: studentId, tenantId: ctx.tenantId! },
-    include: { enrollments: { where: { status: "ACTIVE" }, take: 1 } },
-  });
-  if (!student) throw new Error("Student not found");
-  const campusId = student.enrollments[0]?.campusId ?? "";
-  if (!canForCampus(ctx, "fee.adjust", campusId))
-    throw new Error("Refunds require fee.adjust permission.");
+  const student = await prisma.student.findFirst({ where: { id: studentId, tenantId: ctx.tenantId! }, select: { id: true } });
+  if (!student) return { error: "Student not found." };
+  const campusId = await billingCampusFor(ctx.tenantId!, studentId, null);
+  if (!campusId) return { error: "Student has no current enrolment, so there is no campus to approve the refund." };
+  if (!canForCampus(ctx, "fee.adjust", campusId)) return { error: "Refunds need fee-adjustment rights on this campus." };
 
   const credit = await refundableCredit(prisma, ctx.tenantId!, studentId);
   if (amount > credit)
-    throw new Error(`Only ${formatMoney(credit)} of unapplied credit can be refunded. Money applied to invoices needs a payment reversal.`);
+    return { error: `Only ${formatMoney(credit)} of unapplied credit can be refunded. Money applied to invoices needs a payment reversal.` };
 
   const { requestApproval } = await import("@/lib/approvals");
   await requestApproval({
@@ -583,5 +563,6 @@ export async function issueRefund(formData: FormData) {
   });
 
   revalidatePath(`/portal/students/${studentId}`);
+  revalidatePath("/portal/approvals");
+  return { ok: true, message: `Refund of ${formatMoney(amount)} sent for approval. Nothing is paid out until another approver agrees.` };
 }
-

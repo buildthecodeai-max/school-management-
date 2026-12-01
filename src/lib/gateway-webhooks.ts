@@ -4,7 +4,8 @@ import { z } from "zod";
 import { prisma } from "./db";
 import { audit } from "./audit";
 import { effectiveSetting } from "./settings";
-import { nextPaymentNumber, rcpNo, recomputeInvoice } from "./finance-server";
+import { postPayment } from "./finance-server";
+import { ENROLLED_STATUSES } from "./entitlements";
 
 export const GATEWAY_PROVIDER = "generic";
 const TOLERANCE_SECONDS = 300;
@@ -132,50 +133,20 @@ async function postGatewayPayment(tenantId: string, event: GatewayEvent) {
   if (!studentId) throw new Unprocessable("Event must identify an invoice or student");
 
   const enrollment = await prisma.enrollment.findFirst({
-    where: { tenantId, studentId, status: "ACTIVE" },
+    where: { tenantId, studentId, status: { in: [...ENROLLED_STATUSES] } },
+    orderBy: { startDate: "desc" },
     select: { campusId: true },
   });
-  const campusId = enrollment?.campusId ?? invoice?.campusId;
+  // The invoice the payer named decides the campus, so the money lands where that invoice was billed.
+  const campusId = invoice?.campusId ?? enrollment?.campusId;
   if (!campusId) throw new Unprocessable("Student has no active enrollment");
 
   const prefix = await effectiveSetting(tenantId, campusId, "receipt.prefix");
-  const seq = await nextPaymentNumber(tenantId);
-
-  const paymentId = await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.create({
-      data: {
-        tenantId,
-        campusId,
-        studentId,
-        number: rcpNo(seq, prefix),
-        method: "GATEWAY",
-        amount,
-        reference,
-        status: "CONFIRMED",
-        note: `Gateway event ${event.id}`,
-      },
-    });
-
-    const open = await tx.invoice.findMany({
-      where: { studentId, status: { in: ["OPEN", "PARTIAL"] } },
-      orderBy: { dueDate: "asc" },
-    });
-    // The invoice the payer was paying goes first, then oldest-due.
-    open.sort((a, b) => Number(b.id === invoice?.id) - Number(a.id === invoice?.id));
-
-    let remaining = amount;
-    for (const inv of open) {
-      if (remaining <= 0) break;
-      const apply = Math.min(remaining, inv.balance);
-      if (apply <= 0) continue;
-      await tx.allocation.create({
-        data: { tenantId, paymentId: payment.id, invoiceId: inv.id, amount: apply },
-      });
-      remaining -= apply;
-      await recomputeInvoice(tx, inv.id);
-    }
-    return payment.id;
+  const posted = await postPayment({
+    tenantId, campusId, studentId, method: "GATEWAY", amount, prefix, reference,
+    note: `Gateway event ${event.id}`, preferInvoiceId: invoice?.id,
   });
+  const paymentId = posted.paymentId;
 
   return { created: true, paymentId };
 }

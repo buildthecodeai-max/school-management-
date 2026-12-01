@@ -25,6 +25,7 @@ export const SETTING_DEFS = {
   "fees.graceperiodDays": { label: "Late fee grace period (days)", description: "Days after the due date before a late fee applies", default: "7", group: "Fees", kind: "int" },
   "fees.lateFeeAutoApply": { label: "Add late fees automatically", description: "1 = the nightly job adds the late fee to overdue invoices on its own; 0 = a finance officer runs it from Fees → Late fees after a preview", default: "0", group: "Fees", kind: "int" },
   "fees.reversalNeedsApproval": { label: "Payment reversals need a second approver", description: "1 = a reversal is a request that another person with fee adjustment rights must approve; 0 = one person with those rights can reverse a payment alone (only for schools with a single finance administrator)", default: "1", group: "Fees", kind: "int" },
+  "fees.adjustmentNeedsApproval": { label: "Credit notes and write-offs need a second approver", description: "1 = a credit note or write-off is a request that another person with fee adjustment rights must approve; 0 = one person with those rights can apply it alone (only for schools with a single finance administrator)", default: "1", group: "Fees", kind: "int" },
   "attendance.lockLagDays": { label: "Attendance lock lag (days)", description: "Days after which an attendance session can no longer be edited", default: "3", group: "Attendance", kind: "int" },
   "attendance.notifyDelayMinutes": { label: "Absence alert delay (minutes)", description: "Verification delay before a guardian absence alert is sent", default: "45", group: "Attendance", kind: "int" },
   "library.loanDays": { label: "Default loan period (days)", description: "Default number of days for a library loan", default: "14", group: "Library", kind: "int" },
@@ -130,7 +131,7 @@ export function validateSettingValue(key: SettingKey, value: string): string | n
     if (!/^\d+$/.test(v)) return `${def.label} must be a whole number.`;
     if (def.kind === "cents" && Number(v) > 100_000_00) return `${def.label} is unreasonably large.`;
   }
-  if ((key === "fees.lateFeeAutoApply" || key === "fees.reversalNeedsApproval") && v !== "0" && v !== "1") return `${def.label} must be 0 (off) or 1 (on).`;
+  if ((key === "fees.lateFeeAutoApply" || key === "fees.reversalNeedsApproval" || key === "fees.adjustmentNeedsApproval") && v !== "0" && v !== "1") return `${def.label} must be 0 (off) or 1 (on).`;
   if (def.kind === "text" && v.length > 40) return `${def.label} must be 40 characters or fewer.`;
   return null;
 }

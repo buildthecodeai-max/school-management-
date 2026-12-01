@@ -25,6 +25,7 @@ export default async function ApprovalsPage() {
   const describe = (r: (typeof pending)[number]) => {
     const p = r.payload as Record<string, unknown>;
     if (r.requestType === "fee.adjust") return `Refund of ${formatMoney(Number(p.amount ?? 0))} (${String(p.method ?? "")}) — ${String(p.reason ?? "")}`;
+    if (r.requestType === "fee.creditnote") return `${p.writeOff ? "Write off" : "Credit note of"} ${formatMoney(Number(p.amount ?? 0))} on invoice ${String(p.number ?? "")} — ${String(p.reason ?? "")}`;
     if (r.requestType === "fee.payment.reverse") return `Reverse receipt ${String(p.number ?? "")} (${formatMoney(Number(p.amount ?? 0))}) — ${String(p.reason ?? "")}`;
     if (r.requestType === "inventory.requisition") return `Stock requisition, ${Array.isArray(p.lines) ? p.lines.length : 0} line(s)${p.notes ? ` — ${String(p.notes)}` : ""}`;
     return r.requestType;
@@ -34,7 +35,7 @@ export default async function ApprovalsPage() {
     <div className="space-y-5">
       <PageHeader title="Approvals" subtitle="Requests that need a second person's decision. You cannot approve your own." />
       {visible.length === 0 ? (
-        <EmptyState title="Nothing waiting" hint="Refund, payment reversal and requisition requests appear here for an approver." />
+        <EmptyState title="Nothing waiting" hint="Refund, payment reversal, credit note, write-off and requisition requests appear here for an approver." />
       ) : (
         <div className="space-y-3">
           {visible.map((r) => (

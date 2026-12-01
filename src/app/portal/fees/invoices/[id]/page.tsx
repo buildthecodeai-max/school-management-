@@ -5,6 +5,8 @@ import { allowedCampusIds } from "@/lib/scope";
 import { prisma } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
 import { PageHeader, Card, Badge, StatCard } from "@/components/ui";
+import { effectiveSetting } from "@/lib/settings";
+import { ActionForm } from "@/components/ActionForm";
 import { recordPayment, addCreditNote, writeOffBalance, createPaymentPlan } from "../../actions";
 
 export default async function InvoiceDetailPage({
@@ -32,6 +34,10 @@ export default async function InvoiceDetailPage({
   const canCollect = canForCampus(ctx, "fee.collect", invoice.campusId);
   const canAdjust = canForCampus(ctx, "fee.adjust", invoice.campusId);
   const overdue = invoice.balance > 0 && invoice.dueDate < new Date();
+  const waitingAdjustment = canAdjust
+    ? await prisma.approvalRequest.findFirst({ where: { tenantId: ctx.tenantId!, requestType: "fee.creditnote", referenceId: invoice.id, status: "PENDING" } })
+    : null;
+  const adjustNeedsApproval = canAdjust && (await effectiveSetting(ctx.tenantId!, invoice.campusId, "fees.adjustmentNeedsApproval")) !== "0";
 
   return (
     <div>
@@ -168,21 +174,23 @@ export default async function InvoiceDetailPage({
           {invoice.balance > 0 && (
             <Card>
               <h3 className="mb-3 font-semibold">Adjustment / credit note</h3>
-              {canAdjust ? (
-                <form action={addCreditNote} className="space-y-3">
+              {canAdjust && waitingAdjustment ? (
+                <p className="text-sm" data-testid="adjustment-waiting">
+                  An adjustment of this invoice is waiting for another approver (requested {waitingAdjustment.createdAt.toLocaleDateString()}). Nothing has changed yet.
+                </p>
+              ) : canAdjust ? (
+                <ActionForm action={addCreditNote} submit={adjustNeedsApproval ? "Request credit note" : "Apply credit note"} variant="ghost" className="space-y-3" confirmText={adjustNeedsApproval ? undefined : "Apply this credit note? It lowers what the family owes."}>
                   <input type="hidden" name="invoiceId" value={invoice.id} />
                   <div>
                     <label className={labelCls}>Amount ($)</label>
-                    <input name="amount" type="number" step="0.01" className={input} />
+                    <input name="amount" type="number" step="0.01" min="0.01" required className={input} />
                   </div>
                   <div>
                     <label className={labelCls}>Reason (required)</label>
-                    <input name="reason" required className={input} placeholder="e.g. hardship waiver" />
+                    <input name="reason" required minLength={5} maxLength={300} className={input} placeholder="e.g. hardship waiver" />
                   </div>
-                  <button className="w-full rounded-lg bg-white px-4 py-2 text-sm font-medium ring-1 ring-inset ring-[color:var(--color-line)] hover:bg-slate-50">
-                    Apply credit note
-                  </button>
-                </form>
+                  {adjustNeedsApproval && <p className="text-xs text-[color:var(--color-muted)]">A second person must approve it before anything changes.</p>}
+                </ActionForm>
               ) : (
                 <p className="text-sm text-[color:var(--color-muted)]">
                   Credit notes and refunds require approval rights (separation of duties). Ask a campus administrator.
@@ -191,22 +199,19 @@ export default async function InvoiceDetailPage({
             </Card>
           )}
 
-          {invoice.balance > 0 && canAdjust && (
+          {invoice.balance > 0 && canAdjust && !waitingAdjustment && (
             <Card>
               <h3 className="mb-3 font-semibold">Write off balance</h3>
-              <form action={writeOffBalance} className="space-y-3">
+              <ActionForm action={writeOffBalance} submit={adjustNeedsApproval ? `Request write-off of ${formatMoney(invoice.balance)}` : `Write off ${formatMoney(invoice.balance)}`} variant="danger" className="space-y-3" confirmText={adjustNeedsApproval ? undefined : `Write off ${formatMoney(invoice.balance)}? The invoice is marked paid.`}>
                 <input type="hidden" name="invoiceId" value={invoice.id} />
                 <div>
                   <label className={labelCls}>Reason (required)</label>
-                  <input name="reason" required className={input} placeholder="e.g. bad debt — unable to collect" />
+                  <input name="reason" required minLength={5} maxLength={300} className={input} placeholder="e.g. bad debt — unable to collect" />
                 </div>
                 <p className="text-xs text-[color:var(--color-muted)]">
-                  This will create a credit note for the full balance of {formatMoney(invoice.balance)} and mark the invoice as paid. This action cannot be undone.
+                  Credits the full balance of {formatMoney(invoice.balance)} and marks the invoice as paid.{adjustNeedsApproval ? " A second person must approve it first." : ""} It cannot be undone from this screen.
                 </p>
-                <button className="w-full rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
-                  Write off {formatMoney(invoice.balance)}
-                </button>
-              </form>
+              </ActionForm>
             </Card>
           )}
 

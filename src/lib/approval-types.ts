@@ -4,5 +4,6 @@ import type { PermissionKey } from "./permissions";
 export const APPROVAL_PERMISSION: Record<string, PermissionKey> = {
   "fee.adjust": "fee.adjust",
   "fee.payment.reverse": "fee.adjust",
+  "fee.creditnote": "fee.adjust",
   "inventory.requisition": "inventory.requisition.approve",
 };

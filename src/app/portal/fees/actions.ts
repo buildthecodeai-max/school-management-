@@ -9,6 +9,7 @@ import { notify } from "@/lib/notify";
 import { formatMoney, toCents } from "@/lib/money";
 import { refundableCredit } from "@/lib/refunds";
 import { effectiveSetting } from "@/lib/settings";
+import { applyCreditNote, AdjustmentBlocked, ADJUSTMENT_REQUEST_TYPE } from "@/lib/adjustments";
 import {
   computeInvoiceFromStructure,
   buildInstallmentSchedule,
@@ -407,92 +408,71 @@ export async function recordPayment(formData: FormData) {
 
 // ---- Adjustments — separation of duties (FEE-004, IAM-003) ---------------
 
-export async function addCreditNote(formData: FormData) {
+export type AdjustmentState = { ok?: boolean; error?: string; message?: string };
+
+// Shared by credit notes and write-offs. By default the adjustment is a request
+// that a second person with fee.adjust on the campus approves (Settings → Fees →
+// "Credit notes and write-offs need a second approver"); a school with a single
+// finance administrator can switch that off.
+async function submitAdjustment(formData: FormData, writeOff: boolean): Promise<AdjustmentState> {
   const ctx = await requireUser();
-  const invoiceId = String(formData.get("invoiceId"));
-  const amount = toCents(String(formData.get("amount") || "0"));
-  const reason = String(formData.get("reason") || "").trim();
-  if (amount <= 0) throw new Error("Enter a positive amount.");
-  if (!reason) throw new Error("A reason is required for adjustments.");
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 300);
+  if (reason.length < 5) return { error: "Give a reason (at least 5 characters)." };
 
-  const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, tenantId: ctx.tenantId! },
-  });
-  if (!invoice) throw new Error("Invoice not found");
-  if (!canForCampus(ctx, "fee.adjust", invoice.campusId))
-    throw new Error("Adjustments require approval rights (separation of duties).");
-  if (amount > invoice.balance)
-    throw new Error("Credit cannot exceed the outstanding balance.");
+  const invoice = await prisma.invoice.findFirst({ where: { id: String(formData.get("invoiceId") ?? ""), tenantId: ctx.tenantId! } });
+  if (!invoice) return { error: "Invoice not found." };
+  if (!canForCampus(ctx, "fee.adjust", invoice.campusId)) return { error: "Adjustments need fee-adjustment rights on this campus." };
+  if (invoice.status !== "OPEN" && invoice.status !== "PARTIAL") return { error: "This invoice is no longer open." };
+  if (invoice.balance <= 0) return { error: "The invoice balance is already zero." };
 
-  await prisma.$transaction(async (tx) => {
-    await tx.creditNote.create({
-      data: {
-        tenantId: ctx.tenantId!,
-        invoiceId,
-        amount,
-        reason,
-        approvedByUserId: ctx.user.id,
-      },
+  const amount = writeOff ? invoice.balance : toCents(String(formData.get("amount") ?? "0"));
+  if (!Number.isInteger(amount) || amount <= 0) return { error: "Enter a positive amount." };
+  if (amount > invoice.balance) return { error: `Credit cannot exceed the outstanding balance of ${formatMoney(invoice.balance)}.` };
+
+  const what = writeOff ? "Write-off" : "Credit note";
+  if ((await effectiveSetting(ctx.tenantId!, invoice.campusId, "fees.adjustmentNeedsApproval")) !== "0") {
+    const waiting = await prisma.approvalRequest.findFirst({
+      where: { tenantId: ctx.tenantId!, requestType: ADJUSTMENT_REQUEST_TYPE, referenceId: invoice.id, status: "PENDING" },
     });
-    await recomputeInvoice(tx, invoiceId);
-  });
+    if (waiting) return { error: "An adjustment of this invoice is already waiting for approval." };
+    const { requestApproval } = await import("@/lib/approvals");
+    await requestApproval({
+      tenantId: ctx.tenantId!,
+      campusId: invoice.campusId,
+      requestType: ADJUSTMENT_REQUEST_TYPE,
+      referenceType: "Invoice",
+      referenceId: invoice.id,
+      requestedByUserId: ctx.user.id,
+      payload: { invoiceId: invoice.id, number: invoice.number, amount, reason, writeOff },
+      note: reason,
+    });
+    revalidatePath(`/portal/fees/invoices/${invoice.id}`);
+    revalidatePath("/portal/approvals");
+    return { ok: true, message: `${what} of ${formatMoney(amount)} on ${invoice.number} sent for approval. Nothing changes until another approver agrees.` };
+  }
 
+  try {
+    await prisma.$transaction((tx) => applyCreditNote(tx, { tenantId: ctx.tenantId!, invoiceId: invoice.id, amount, reason, approvedByUserId: ctx.user.id, writeOff }));
+  } catch (e) {
+    if (e instanceof AdjustmentBlocked) return { error: e.message };
+    throw e;
+  }
   await audit({
-    tenantId: ctx.tenantId,
-    actorUserId: ctx.user.id,
-    action: "fee.creditnote",
-    targetType: "Invoice",
-    targetId: invoiceId,
-    campusId: invoice.campusId,
-    scopeType: "CAMPUS",
-    outcome: "SUCCESS",
-    metadata: { amount, reason },
+    tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: writeOff ? "fee.writeoff" : "fee.creditnote", targetType: "Invoice", targetId: invoice.id,
+    campusId: invoice.campusId, scopeType: "CAMPUS", outcome: "SUCCESS", metadata: { amount, reason },
   });
+  revalidatePath(`/portal/fees/invoices/${invoice.id}`);
+  revalidatePath("/portal/fees");
+  return { ok: true, message: `${what} of ${formatMoney(amount)} applied to ${invoice.number}.` };
+}
 
-  revalidatePath(`/portal/fees/invoices/${invoiceId}`);
+export async function addCreditNote(_p: AdjustmentState, formData: FormData): Promise<AdjustmentState> {
+  return submitAdjustment(formData, false);
 }
 
 // Write off the full remaining balance of an invoice (C.8).
-export async function writeOffBalance(formData: FormData) {
-  const ctx = await requireUser();
-  const invoiceId = String(formData.get("invoiceId"));
-  const reason = String(formData.get("reason") || "Bad debt write-off").trim();
-  if (!reason) throw new Error("A reason is required for a write-off.");
-
-  const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, tenantId: ctx.tenantId! },
-  });
-  if (!invoice) throw new Error("Invoice not found");
-  if (!canForCampus(ctx, "fee.adjust", invoice.campusId))
-    throw new Error("Write-offs require fee.adjust permission.");
-  if (invoice.balance <= 0) throw new Error("Invoice balance is already zero.");
-
-  await prisma.$transaction(async (tx) => {
-    await tx.creditNote.create({
-      data: {
-        tenantId: ctx.tenantId!,
-        invoiceId,
-        amount: invoice.balance,
-        reason,
-        approvedByUserId: ctx.user.id,
-      },
-    });
-    await recomputeInvoice(tx, invoiceId);
-  });
-
-  await audit({
-    tenantId: ctx.tenantId,
-    actorUserId: ctx.user.id,
-    action: "fee.writeoff",
-    targetType: "Invoice",
-    targetId: invoiceId,
-    campusId: invoice.campusId,
-    scopeType: "CAMPUS",
-    metadata: { amount: invoice.balance, reason },
-  });
-
-  revalidatePath(`/portal/fees/invoices/${invoiceId}`);
-  revalidatePath("/portal/fees");
+export async function writeOffBalance(_p: AdjustmentState, formData: FormData): Promise<AdjustmentState> {
+  return submitAdjustment(formData, true);
 }
 
 // Create a payment plan for an invoice's outstanding balance (C.8).

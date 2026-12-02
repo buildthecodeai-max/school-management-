@@ -72,7 +72,8 @@ export async function autoReconcile(_p: BankActionState, f: FormData): Promise<B
     if (out.kind === "ambiguous") { ambiguous++; continue; }
     if (out.kind !== "match") continue;
     try {
-      await prisma.bankStatementLine.update({ where: { id: line.id }, data: { status: "MATCHED", matchedPaymentId: out.paymentId, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+      const claim = await prisma.bankStatementLine.updateMany({ where: { id: line.id, status: "UNMATCHED" }, data: { status: "MATCHED", matchedPaymentId: out.paymentId, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+      if (claim.count === 0) continue; // someone else handled this line meanwhile
       available.delete(out.paymentId); // one payment settles one line
       matched++;
     } catch { /* the payment was matched by someone else meanwhile (unique constraint) */ }
@@ -94,7 +95,8 @@ export async function matchLineManually(_p: BankActionState, f: FormData): Promi
   if (payment.status !== "CONFIRMED") return { error: "Only a confirmed payment can be matched." };
   if (payment.amount !== line.amountCents) return { error: `The receipt is ${formatMoney(payment.amount)} but the bank line is ${formatMoney(line.amountCents)}. Amounts must agree.` };
   try {
-    await prisma.bankStatementLine.update({ where: { id: line.id }, data: { status: "MANUAL", matchedPaymentId: payment.id, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+    const claim = await prisma.bankStatementLine.updateMany({ where: { id: line.id, status: "UNMATCHED" }, data: { status: "MANUAL", matchedPaymentId: payment.id, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+    if (claim.count === 0) return { error: "This line was handled by someone else just now." };
   } catch {
     return { error: "That receipt is already matched to another bank line." };
   }
@@ -109,7 +111,8 @@ export async function unmatchLine(_p: BankActionState, f: FormData): Promise<Ban
   if ("error" in r) return { error: r.error };
   const { line } = r;
   if (line.status !== "MATCHED" && line.status !== "MANUAL") return { error: "This line is not matched." };
-  await prisma.bankStatementLine.update({ where: { id: line.id }, data: { status: "UNMATCHED", matchedPaymentId: null, matchedAt: null, matchedByUserId: null } });
+  const claim = await prisma.bankStatementLine.updateMany({ where: { id: line.id, status: line.status }, data: { status: "UNMATCHED", matchedPaymentId: null, matchedAt: null, matchedByUserId: null } });
+  if (claim.count === 0) return { error: "This line was changed by someone else just now." };
   await audit({ tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: "fee.reconciliation.unmatched", targetType: "BankStatementLine", targetId: line.id, campusId: line.campusId, scopeType: "CAMPUS", metadata: { wasPaymentId: line.matchedPaymentId } });
   revalidatePath("/portal/fees/reconciliation");
   return { ok: true, message: "Match removed." };
@@ -123,7 +126,8 @@ export async function excludeLine(_p: BankActionState, f: FormData): Promise<Ban
   if (line.status !== "UNMATCHED") return { error: "Only an unmatched line can be set aside." };
   const note = text(f, "note", 200);
   if (note.length < 3) return { error: "Say why this line is not a fee payment (e.g. bank charge, transfer)." };
-  await prisma.bankStatementLine.update({ where: { id: line.id }, data: { status: "EXCLUDED", note, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+  const claim = await prisma.bankStatementLine.updateMany({ where: { id: line.id, status: "UNMATCHED" }, data: { status: "EXCLUDED", note, matchedAt: new Date(), matchedByUserId: ctx.user.id } });
+  if (claim.count === 0) return { error: "This line was handled by someone else just now." };
   await audit({ tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: "fee.reconciliation.excluded", targetType: "BankStatementLine", targetId: line.id, campusId: line.campusId, scopeType: "CAMPUS", metadata: { note } });
   revalidatePath("/portal/fees/reconciliation");
   return { ok: true, message: "Line set aside." };
@@ -134,7 +138,8 @@ export async function restoreLine(_p: BankActionState, f: FormData): Promise<Ban
   const r = await lineFor(ctx, text(f, "lineId", 40));
   if ("error" in r) return { error: r.error };
   if (r.line.status !== "EXCLUDED") return { error: "This line is not set aside." };
-  await prisma.bankStatementLine.update({ where: { id: r.line.id }, data: { status: "UNMATCHED", note: null, matchedAt: null, matchedByUserId: null } });
+  const claim = await prisma.bankStatementLine.updateMany({ where: { id: r.line.id, status: "EXCLUDED" }, data: { status: "UNMATCHED", note: null, matchedAt: null, matchedByUserId: null } });
+  if (claim.count === 0) return { error: "This line was changed by someone else just now." };
   await audit({ tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: "fee.reconciliation.restored", targetType: "BankStatementLine", targetId: r.line.id, campusId: r.line.campusId, scopeType: "CAMPUS" });
   revalidatePath("/portal/fees/reconciliation");
   return { ok: true, message: "Line restored to unmatched." };

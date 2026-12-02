@@ -7,7 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { PageHeader, Card, Badge, StatCard } from "@/components/ui";
 import { effectiveSetting } from "@/lib/settings";
 import { ActionForm } from "@/components/ActionForm";
-import { recordPayment, addCreditNote, writeOffBalance, createPaymentPlan } from "../../actions";
+import { recordPayment, addCreditNote, writeOffBalance, createPaymentPlan, cancelPaymentPlan } from "../../actions";
 
 export default async function InvoiceDetailPage({
   params,
@@ -37,6 +37,8 @@ export default async function InvoiceDetailPage({
   const waitingAdjustment = canAdjust
     ? await prisma.approvalRequest.findFirst({ where: { tenantId: ctx.tenantId!, requestType: "fee.creditnote", referenceId: invoice.id, status: "PENDING" } })
     : null;
+  const plans = await prisma.paymentPlan.findMany({ where: { invoiceId: invoice.id, tenantId: ctx.tenantId! }, include: { installments: { orderBy: { dueDate: "asc" } } }, orderBy: { createdAt: "desc" } });
+  const activePlan = plans.find((p) => p.status === "ACTIVE");
   const adjustNeedsApproval = canAdjust && (await effectiveSetting(ctx.tenantId!, invoice.campusId, "fees.adjustmentNeedsApproval")) !== "0";
 
   return (
@@ -213,27 +215,54 @@ export default async function InvoiceDetailPage({
             </Card>
           )}
 
-          {invoice.balance > 0 && canCollect && (
+          {plans.map((plan) => (
+            <Card key={plan.id}>
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="font-semibold">Payment plan</h3>
+                <Badge tone={plan.status === "ACTIVE" ? "sky" : plan.status === "COMPLETED" ? "green" : "slate"}>{plan.status}</Badge>
+              </div>
+              {plan.note && <p className="mb-2 text-xs text-[color:var(--color-muted)]">{plan.note}</p>}
+              <table className="w-full text-sm" data-testid="plan-installments">
+                <tbody>
+                  {plan.installments.map((i, n) => {
+                    const late = plan.status === "ACTIVE" && i.status !== "PAID" && i.dueDate < new Date();
+                    return (
+                      <tr key={i.id} className="border-b border-[color:var(--color-line)] last:border-0">
+                        <td className="py-1.5 pr-2">{n + 1}</td>
+                        <td className="py-1.5 pr-2">{i.dueDate.toLocaleDateString()}</td>
+                        <td className="py-1.5 pr-2 text-right">{formatMoney(i.amount)}</td>
+                        <td className="py-1.5 text-right">{i.status === "PAID" ? <Badge tone="green">Paid</Badge> : late ? <Badge tone="red">Overdue</Badge> : i.paidAmount > 0 ? <Badge tone="amber">{formatMoney(i.paidAmount)} paid</Badge> : <Badge tone="slate">Due</Badge>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {plan.status === "ACTIVE" && canCollect && (
+                <ActionForm action={cancelPaymentPlan} submit="Cancel plan" variant="danger" className="mt-3" confirmText="Cancel this payment plan? Late fees can then apply to the invoice.">
+                  <input type="hidden" name="planId" value={plan.id} />
+                </ActionForm>
+              )}
+            </Card>
+          ))}
+
+          {invoice.balance > 0 && canCollect && !activePlan && (
             <Card>
               <h3 className="mb-3 font-semibold">Payment plan</h3>
-              <form action={createPaymentPlan} className="space-y-3">
+              <ActionForm action={createPaymentPlan} submit="Create payment plan" pendingLabel="Creating…" className="space-y-3">
                 <input type="hidden" name="invoiceId" value={invoice.id} />
                 <div>
                   <label className={labelCls}>Number of installments</label>
                   <select name="installments" className={input} defaultValue="3">
                     {[2, 3, 4, 6, 9, 12].map((n) => (
-                      <option key={n} value={n}>{n} installments ({formatMoney(Math.round(invoice.balance / n))} each)</option>
+                      <option key={n} value={n}>{n} installments ({formatMoney(Math.floor(invoice.balance / n))} each)</option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className={labelCls}>Note (optional)</label>
-                  <input name="note" className={input} placeholder="e.g. agreed with parent on call" />
+                  <input name="note" maxLength={300} className={input} placeholder="e.g. agreed with parent on call" />
                 </div>
-                <button className="w-full rounded-lg bg-white px-4 py-2 text-sm font-medium ring-1 ring-inset ring-[color:var(--color-line)] hover:bg-slate-50">
-                  Create payment plan
-                </button>
-              </form>
+              </ActionForm>
             </Card>
           )}
         </div>

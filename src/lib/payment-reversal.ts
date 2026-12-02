@@ -28,6 +28,11 @@ export async function executeReversal(
   });
   if (claimed.count === 0) throw new ReversalBlocked("This payment was already reversed.");
 
+  // A bank line that was matched to this receipt is no longer explained by it, so it goes back to be matched again.
+  await tx.bankStatementLine.updateMany({
+    where: { tenantId: o.tenantId, matchedPaymentId: payment.id },
+    data: { status: "UNMATCHED", matchedPaymentId: null, matchedAt: null, matchedByUserId: null, note: `Receipt ${payment.number} was reversed` },
+  });
   await tx.allocation.deleteMany({ where: { paymentId: payment.id } });
   for (const invoiceId of new Set(payment.allocations.map((a) => a.invoiceId))) await recomputeInvoice(tx, invoiceId);
 

@@ -2,90 +2,6 @@ import "server-only";
 import { prisma } from "./db";
 import { Prisma } from "@prisma/client";
 
-// Compute one student's invoice figures from a fee structure + their discount.
-export function computeInvoiceFromStructure(
-  lines: { amount: number; feeHead: { taxRatePct: number } }[],
-  discountPct: number,
-) {
-  const subtotal = lines.reduce((s, l) => s + l.amount, 0);
-  const taxTotal = lines.reduce(
-    (s, l) => s + Math.round((l.amount * l.feeHead.taxRatePct) / 100),
-    0,
-  );
-  const discountTotal = Math.round((subtotal * discountPct) / 100);
-  const total = subtotal - discountTotal + taxTotal;
-  return { subtotal, taxTotal, discountTotal, total };
-}
-
-export interface BillingPreviewRow {
-  studentId: string;
-  name: string;
-  admissionNumber: string;
-  discountPct: number;
-  total: number;
-  alreadyInvoiced: boolean;
-}
-
-// Resolve eligible students for a fee structure and compute their invoices,
-// flagging any already invoiced for the given period (idempotency preview).
-export async function resolveBillingPreview(
-  tenantId: string,
-  feeStructureId: string,
-  periodLabel: string,
-): Promise<{ rows: BillingPreviewRow[]; structure: { id: string; name: string; campusId: string; gradeLevelId: string | null } } | null> {
-  const structure = await prisma.feeStructure.findFirst({
-    where: { id: feeStructureId, tenantId },
-    include: { lines: { include: { feeHead: true } } },
-  });
-  if (!structure) return null;
-
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      tenantId,
-      status: "ACTIVE",
-      campusId: structure.campusId,
-      ...(structure.gradeLevelId ? { gradeLevelId: structure.gradeLevelId } : {}),
-    },
-    include: { student: { include: { person: true, feeAssignments: true } } },
-  });
-
-  const existing = await prisma.invoice.findMany({
-    where: { tenantId, feeStructureId, periodLabel },
-    select: { studentId: true },
-  });
-  const invoicedSet = new Set(existing.map((e) => e.studentId));
-
-  const rows: BillingPreviewRow[] = enrollments.map((e) => {
-    const assignment = e.student.feeAssignments.find(
-      (a) => a.feeStructureId === feeStructureId,
-    );
-    const discountPct = assignment?.discountPct ?? 0;
-    const { total } = computeInvoiceFromStructure(structure.lines, discountPct);
-    return {
-      studentId: e.student.id,
-      name: `${e.student.person.firstName} ${e.student.person.lastName}`,
-      admissionNumber: e.student.admissionNumber,
-      discountPct,
-      total,
-      alreadyInvoiced: invoicedSet.has(e.student.id),
-    };
-  });
-
-  return {
-    rows,
-    structure: {
-      id: structure.id,
-      name: structure.name,
-      campusId: structure.campusId,
-      gradeLevelId: structure.gradeLevelId,
-    },
-  };
-}
-
-// Next sequential document number for a tenant, e.g. INV-000042.
-export async function nextInvoiceNumber(tenantId: string): Promise<number> {
-  return (await prisma.invoice.count({ where: { tenantId } })) + 1;
-}
 // Counting rows is not enough on its own: if a payment is ever deleted (a student
 // removed, say) the count falls behind the highest number and the next receipt
 // would collide for ever. Use whichever is higher, the count or the latest suffix.
@@ -240,5 +156,26 @@ export async function recomputeInvoice(
     where: { id: invoiceId },
     data: { balance, status },
   });
+  await syncPaymentPlan(tx, invoiceId, balance);
   return balance;
+}
+
+// A payment plan is just a schedule agreed for what was owed when it was made, so
+// its progress is worked out from the invoice rather than tracked separately:
+// whatever has been paid off since then fills the instalments, oldest first. It is
+// complete when the invoice is, and open again if a payment is reversed.
+export async function syncPaymentPlan(tx: Prisma.TransactionClient, invoiceId: string, balance: number) {
+  const plans = await tx.paymentPlan.findMany({ where: { invoiceId, status: { in: ["ACTIVE", "COMPLETED"] } }, include: { installments: { orderBy: { dueDate: "asc" } } } });
+  for (const plan of plans) {
+    let left = Math.min(Math.max(plan.totalAmount - balance, 0), plan.totalAmount);
+    const paidTotal = left;
+    for (const i of plan.installments) {
+      const paid = Math.min(left, i.amount);
+      left -= paid;
+      const status = paid >= i.amount ? "PAID" : "PENDING";
+      if (paid !== i.paidAmount || status !== i.status) await tx.paymentPlanInstallment.update({ where: { id: i.id }, data: { paidAmount: paid, status } });
+    }
+    const status = balance === 0 ? "COMPLETED" : "ACTIVE";
+    if (paidTotal !== plan.paidAmount || status !== plan.status) await tx.paymentPlan.update({ where: { id: plan.id }, data: { paidAmount: paidTotal, status } });
+  }
 }

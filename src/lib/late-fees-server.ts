@@ -51,7 +51,13 @@ export async function previewLateFees(
   const planned = new Set(
     (
       await prisma.paymentPlan.findMany({
-        where: { tenantId, status: "ACTIVE", invoiceId: { in: invoices.map((i) => i.id) } },
+        // A plan excuses the invoice only while it is being kept: once an instalment is unpaid past the grace period, the late fee applies again.
+        where: {
+          tenantId,
+          status: "ACTIVE",
+          invoiceId: { in: invoices.map((i) => i.id) },
+          installments: { none: { status: { not: "PAID" }, dueDate: { lt: new Date(now.getTime() - graceDays * 86_400_000) } } },
+        },
         select: { invoiceId: true },
       })
     ).map((p) => p.invoiceId),

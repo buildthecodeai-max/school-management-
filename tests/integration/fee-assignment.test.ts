@@ -5,7 +5,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/rbac", async (orig) => ({ ...(await orig<typeof import("@/lib/rbac")>()), requireUser: async () => current }));
 
 import { assignFeeToStudent, bulkAssignFeeToSection, removeFeeAssignment } from "@/app/portal/fees/assignment-actions";
-import { resolveBillingPreview } from "@/lib/finance-server";
+import { resolveBillingPreview } from "@/lib/billing-run";
 import { prisma, makeTenant, makeCampus, makeStudent, makeUser, authContextFor, cleanupAll, uid } from "./helpers";
 
 const fd = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };

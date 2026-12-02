@@ -2,11 +2,11 @@ import Link from "next/link";
 import { requirePermission, canForCampus } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
 import { allowedCampusIds } from "@/lib/scope";
-import { resolveBillingPreview } from "@/lib/finance-server";
+import { resolveBillingPreview } from "@/lib/billing-run";
 import { formatMoney } from "@/lib/money";
 import { PageHeader, Card, Badge } from "@/components/ui";
 import { BillingForm } from "./BillingForm";
-import { postBillingRun } from "../actions";
+import { PostBillingForm } from "./PostBillingForm";
 
 export default async function BillingPage({
   searchParams,
@@ -34,7 +34,7 @@ export default async function BillingPage({
     ? await resolveBillingPreview(ctx.tenantId!, sp.structureId, period)
     : null;
 
-  const eligible = preview?.rows.filter((r) => !r.alreadyInvoiced) ?? [];
+  const eligible = preview?.rows.filter((r) => !r.alreadyInvoiced && r.invoices > 0) ?? [];
   const skipped = preview?.rows.filter((r) => r.alreadyInvoiced) ?? [];
   const totalToBill = eligible.reduce((s, r) => s + r.total, 0);
   const allowedForCampus =
@@ -74,15 +74,8 @@ export default async function BillingPage({
             </div>
             <div className="flex items-center gap-3">
               <span className="text-lg font-semibold">{formatMoney(totalToBill)}</span>
-              {allowedForCampus && eligible.length > 0 && (
-                <form action={postBillingRun}>
-                  <input type="hidden" name="feeStructureId" value={preview.structure.id} />
-                  <input type="hidden" name="periodLabel" value={period} />
-                  <input type="hidden" name="dueDate" value={sp.due ?? ""} />
-                  <button className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
-                    Post {eligible.length} invoice{eligible.length === 1 ? "" : "s"}
-                  </button>
-                </form>
+              {allowedForCampus && preview.structure.usable && eligible.length > 0 && (
+                <PostBillingForm structureId={preview.structure.id} period={period} due={sp.due ?? ""} expected={eligible.length} />
               )}
             </div>
           </div>
@@ -113,6 +106,8 @@ export default async function BillingPage({
                       <td className="py-2 pr-4">
                         {r.alreadyInvoiced ? (
                           <Badge tone="slate">Already invoiced</Badge>
+                        ) : r.invoices === 0 ? (
+                          <Badge tone="slate">Nothing to bill</Badge>
                         ) : (
                           <Badge tone="green">To bill</Badge>
                         )}
@@ -122,6 +117,9 @@ export default async function BillingPage({
                 </tbody>
               </table>
             </div>
+          )}
+          {!preview.structure.usable && (
+            <p className="mt-3 text-sm text-amber-700">This fee structure is inactive or outside its effective dates, so it cannot be billed.</p>
           )}
           {!allowedForCampus && (
             <p className="mt-3 text-xs text-amber-600">

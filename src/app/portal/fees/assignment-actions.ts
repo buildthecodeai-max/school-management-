@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { canForCampus, requireUser } from "@/lib/rbac";
+import { ENROLLED_STATUSES } from "@/lib/entitlements";
 
 export interface AssignState {
   ok?: boolean;
@@ -37,7 +38,7 @@ export async function assignFeeToStudent(_p: AssignState, f: FormData): Promise<
   if (d.error) return { error: d.error };
   const student = await prisma.student.findFirst({
     where: { tenantId: a.ctx.tenantId!, admissionNumber: { equals: str(f, "admissionNumber"), mode: "insensitive" } },
-    include: { person: true, enrollments: { where: { status: "ACTIVE" } } },
+    include: { person: true, enrollments: { where: { status: { in: [...ENROLLED_STATUSES] } } } },
   });
   if (!student) return { error: "No student with that admission number." };
   if (!student.enrollments.some((e) => e.campusId === a.structure.campusId))
@@ -72,7 +73,7 @@ export async function bulkAssignFeeToSection(_p: AssignState, f: FormData): Prom
   const section = await prisma.section.findFirst({ where: { id: str(f, "sectionId"), tenantId: a.ctx.tenantId!, campusId: a.structure.campusId } });
   if (!section) return { error: "Choose a section on the same campus as the fee structure." };
 
-  const enrollments = await prisma.enrollment.findMany({ where: { sectionId: section.id, status: "ACTIVE", tenantId: a.ctx.tenantId! }, select: { studentId: true } });
+  const enrollments = await prisma.enrollment.findMany({ where: { sectionId: section.id, status: { in: [...ENROLLED_STATUSES] }, tenantId: a.ctx.tenantId! }, select: { studentId: true } });
   const ids = [...new Set(enrollments.map((e) => e.studentId))];
   const existing = new Set((await prisma.studentFeeAssignment.findMany({ where: { feeStructureId: a.structure.id, studentId: { in: ids } }, select: { studentId: true } })).map((x) => x.studentId));
   const fresh = ids.filter((id) => !existing.has(id));

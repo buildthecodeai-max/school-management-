@@ -5,19 +5,14 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireUser, canForCampus } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
-import { notify } from "@/lib/notify";
 import { formatMoney, toCents } from "@/lib/money";
 import { refundableCredit } from "@/lib/refunds";
 import { effectiveSetting } from "@/lib/settings";
 import { ENROLLED_STATUSES } from "@/lib/entitlements";
 import { applyCreditNote, AdjustmentBlocked, ADJUSTMENT_REQUEST_TYPE } from "@/lib/adjustments";
+import { postBilling, BillingBlocked } from "@/lib/billing-run";
 import {
-  computeInvoiceFromStructure,
-  buildInstallmentSchedule,
-  nextInvoiceNumber,
   postPayment,
-  invNo,
-  rcpNo,
   recomputeInvoice,
 } from "@/lib/finance-server";
 
@@ -131,200 +126,38 @@ export async function setFeeStructureActive(_previous: FeeSetupState, formData: 
 
 // ---- Billing run (FEE-002, workflow §8.3) --------------------------------
 
-export async function postBillingRun(formData: FormData) {
+export type BillingState = { ok?: boolean; error?: string; message?: string };
+
+export async function postBillingRun(_p: BillingState, formData: FormData): Promise<BillingState> {
   const ctx = await requireUser();
-  const feeStructureId = String(formData.get("feeStructureId"));
-  const periodLabel = String(formData.get("periodLabel") || "").trim();
-  const dueStr = String(formData.get("dueDate") || "");
-  if (!periodLabel) throw new Error("A period label is required.");
-  const dueDate = dueStr ? new Date(dueStr) : new Date(Date.now() + 30 * 864e5);
-
-  const structure = await prisma.feeStructure.findFirst({
-    where: { id: feeStructureId, tenantId: ctx.tenantId! },
-    include: { lines: { include: { feeHead: true } } },
-  });
-  if (!structure) throw new Error("Fee structure not found");
-  if (!canForCampus(ctx, "fee.bill", structure.campusId))
-    throw new Error("You cannot run billing for this campus.");
-
-  const enrollments = await prisma.enrollment.findMany({
-    where: {
-      tenantId: ctx.tenantId!,
-      status: "ACTIVE",
-      campusId: structure.campusId,
-      ...(structure.gradeLevelId ? { gradeLevelId: structure.gradeLevelId } : {}),
-    },
-    include: { student: { include: { person: true, feeAssignments: true, guardianLinks: { where: { financiallyResponsible: true, receivesNotifications: true }, include: { guardian: { include: { person: { include: { user: true } } } } } } } } },
-  });
-
-  // Idempotency: skip students already invoiced for this structure+period.
-  const existing = await prisma.invoice.findMany({
-    where: { tenantId: ctx.tenantId!, feeStructureId, periodLabel },
-    select: { studentId: true },
-  });
-  const done = new Set(existing.map((e) => e.studentId));
-
-  const invPrefix = await effectiveSetting(ctx.tenantId!, structure.campusId, "invoice.prefix");
-  let seq = await nextInvoiceNumber(ctx.tenantId!);
-  let invoiceCount = 0;
-  let totalAmount = 0;
-  const guardianNotices: { userId: string; invoiceId: string; studentName: string; total: number }[] = [];
-
-  await prisma.$transaction(async (tx) => {
-    const run = await tx.billingRun.create({
-      data: {
-        tenantId: ctx.tenantId!,
-        campusId: structure.campusId,
-        feeStructureId,
-        periodLabel,
-        dueDate,
-        approvedByUserId: ctx.user.id,
-      },
-    });
-
-    for (const e of enrollments) {
-      if (done.has(e.student.id)) continue;
-      const assignment = e.student.feeAssignments.find(
-        (a) => a.feeStructureId === feeStructureId,
-      );
-      const discountPct = assignment?.discountPct ?? 0;
-      const fig = computeInvoiceFromStructure(structure.lines, discountPct);
-      if (fig.total <= 0) continue;
-
-      // FEE-001: If any fee structure line has installments, generate per-installment invoices.
-      // We check the line with the most installments as the schedule driver.
-      const maxInstallments = Math.max(...structure.lines.map((l) => l.installmentCount ?? 1));
-      const isInstallment = maxInstallments > 1;
-
-      if (isInstallment) {
-        // Build combined schedule across all lines, merged by installment index
-        const schedules = structure.lines.map((l) =>
-          buildInstallmentSchedule(l.amount, l.installmentCount ?? 1, l.installmentPlan, dueDate),
-        );
-        for (let inst = 0; inst < maxInstallments; inst++) {
-          const installDueDate = schedules.find((s) => s[inst])?.[ inst]?.dueDate ?? dueDate;
-          const instLabel = `${periodLabel} — Installment ${inst + 1}/${maxInstallments}`;
-          const instLines = structure.lines.map((l, li) => {
-            const sched = schedules[li];
-            const amount = sched[inst]?.amount ?? (inst === 0 ? l.amount : 0);
-            return { feeHeadId: l.feeHeadId, amount, description: l.label ?? "" };
-          });
-          const instSubtotal = instLines.reduce((s, l) => s + l.amount, 0);
-          const instDiscount = Math.round((instSubtotal * discountPct) / 100);
-          const instTotal = instSubtotal - instDiscount;
-          if (instTotal <= 0) continue;
-
-          await tx.invoice.create({
-            data: {
-              tenantId: ctx.tenantId!,
-              campusId: structure.campusId,
-              studentId: e.student.id,
-              feeStructureId,
-              number: invNo(seq++, invPrefix),
-              periodLabel: instLabel,
-              dueDate: installDueDate,
-              subtotal: instSubtotal,
-              discountTotal: instDiscount,
-              taxTotal: 0,
-              total: instTotal,
-              balance: instTotal,
-              status: "OPEN",
-              sourceRunId: run.id,
-              lines: {
-                create: instLines.map((l) => ({
-                  tenantId: ctx.tenantId!,
-                  feeHeadId: l.feeHeadId,
-                  description: l.description,
-                  amount: l.amount,
-                  taxAmount: 0,
-                })),
-              },
-            },
-          });
-          invoiceCount++;
-          totalAmount += instTotal;
-        }
-        const gUser = e.student.guardianLinks[0]?.guardian.person.user;
-        if (gUser) {
-          guardianNotices.push({ userId: gUser.id, invoiceId: "", studentName: `${e.student.person.firstName} ${e.student.person.lastName}`, total: fig.total });
-        }
-        continue;
-      }
-
-      const createdInvoice = await tx.invoice.create({
-        data: {
-          tenantId: ctx.tenantId!,
-          campusId: structure.campusId,
-          studentId: e.student.id,
-          feeStructureId,
-          number: invNo(seq, invPrefix),
-          periodLabel,
-          dueDate,
-          subtotal: fig.subtotal,
-          discountTotal: fig.discountTotal,
-          taxTotal: fig.taxTotal,
-          total: fig.total,
-          balance: fig.total,
-          status: "OPEN",
-          sourceRunId: run.id,
-          lines: {
-            create: structure.lines.map((l) => ({
-              tenantId: ctx.tenantId!,
-              feeHeadId: l.feeHeadId,
-              description: l.label ?? l.feeHead.name,
-              amount: l.amount,
-              taxAmount: Math.round((l.amount * l.feeHead.taxRatePct) / 100),
-            })),
-          },
-        },
-      });
-      seq++;
-      invoiceCount++;
-      totalAmount += fig.total;
-
-      const gUser = e.student.guardianLinks[0]?.guardian.person.user;
-      if (gUser) {
-        guardianNotices.push({
-          userId: gUser.id,
-          invoiceId: createdInvoice.id,
-          studentName: `${e.student.person.firstName} ${e.student.person.lastName}`,
-          total: fig.total,
-        });
-      }
-    }
-
-    await tx.billingRun.update({
-      where: { id: run.id },
-      data: { invoiceCount, totalAmount },
-    });
-  });
-
-  // Notify financially-responsible guardians (workflow step 3).
-  for (const n of guardianNotices) {
-    await notify({
-      tenantId: ctx.tenantId!,
-      recipientUserId: n.userId,
-      category: "FINANCE",
-      title: `Invoice issued — ${periodLabel}`,
-      body: `A fee invoice for ${n.studentName} has been issued. Please review the balance in the portal.`,
-      relatedType: "finance",
-      relatedId: n.invoiceId,
-      dedupeKey: `invoice:${n.invoiceId}`,
-    });
+  const feeStructureId = String(formData.get("feeStructureId") ?? "");
+  const periodLabel = String(formData.get("periodLabel") ?? "").trim();
+  const dueStr = String(formData.get("dueDate") ?? "").trim();
+  if (!periodLabel) return { error: "A period label is required." };
+  if (periodLabel.length > 80) return { error: "The period label is too long (80 characters at most)." };
+  let dueDate = new Date(Date.now() + 30 * 864e5);
+  if (dueStr) {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(dueStr) ? new Date(`${dueStr}T00:00:00.000Z`) : null;
+    if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dueStr) return { error: "The due date is not a valid date." };
+    dueDate = d;
   }
+  const expectedRaw = String(formData.get("expected") ?? "");
+  const expected = /^\d+$/.test(expectedRaw) ? Number(expectedRaw) : undefined;
 
-  await audit({
-    tenantId: ctx.tenantId,
-    actorUserId: ctx.user.id,
-    action: "fee.billing.post",
-    targetType: "FeeStructure",
-    targetId: feeStructureId,
-    campusId: structure.campusId,
-    scopeType: "CAMPUS",
-    metadata: { periodLabel, invoiceCount, totalAmount },
-  });
+  const structure = ctx.tenantId ? await prisma.feeStructure.findFirst({ where: { id: feeStructureId, tenantId: ctx.tenantId }, select: { campusId: true } }) : null;
+  if (!structure || !canForCampus(ctx, "fee.bill", structure.campusId)) return { error: "You cannot run billing for this fee structure." };
 
-  redirect(`/portal/fees/invoices?posted=${invoiceCount}`);
+  let result;
+  try {
+    result = await postBilling({ tenantId: ctx.tenantId!, actorUserId: ctx.user.id, feeStructureId, periodLabel, dueDate, expected });
+  } catch (e) {
+    if (e instanceof BillingBlocked) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/portal/fees");
+  revalidatePath("/portal/fees/invoices");
+  revalidatePath("/portal/fees/billing");
+  redirect(`/portal/fees/invoices?posted=${result.invoiceCount}`);
 }
 
 // ---- Payments (FEE-003/004) ----------------------------------------------
@@ -458,60 +291,55 @@ export async function writeOffBalance(_p: AdjustmentState, formData: FormData): 
 }
 
 // Create a payment plan for an invoice's outstanding balance (C.8).
-export async function createPaymentPlan(formData: FormData) {
+export type PlanState = { ok?: boolean; error?: string; message?: string };
+
+// Same day next month, or the month's last day when it has no such day (31 Jan + 1 month = 28/29 Feb).
+function addMonthsClamped(d: Date, months: number): Date {
+  const out = new Date(d);
+  const day = out.getUTCDate();
+  out.setUTCDate(1);
+  out.setUTCMonth(out.getUTCMonth() + months);
+  out.setUTCDate(Math.min(day, new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate()));
+  return out;
+}
+
+export async function createPaymentPlan(_p: PlanState, formData: FormData): Promise<PlanState> {
   const ctx = await requireUser();
-  const invoiceId = String(formData.get("invoiceId"));
-  const installmentsRaw = Number(formData.get("installments") ?? 2);
-  const note = String(formData.get("note") || "").trim();
+  const invoiceId = String(formData.get("invoiceId") ?? "");
+  const count = Number(formData.get("installments") ?? 2);
+  const note = String(formData.get("note") ?? "").trim().slice(0, 300);
+  if (!Number.isInteger(count) || count < 2 || count > 24) return { error: "Installments must be between 2 and 24." };
 
-  if (!Number.isInteger(installmentsRaw) || installmentsRaw < 2 || installmentsRaw > 24)
-    throw new Error("Installments must be between 2 and 24.");
+  const invoice = ctx.tenantId ? await prisma.invoice.findFirst({ where: { id: invoiceId, tenantId: ctx.tenantId } }) : null;
+  if (!invoice || !canForCampus(ctx, "fee.collect", invoice.campusId)) return { error: "You do not have permission to create a payment plan for this invoice." };
 
-  const invoice = await prisma.invoice.findFirst({
-    where: { id: invoiceId, tenantId: ctx.tenantId! },
-  });
-  if (!invoice) throw new Error("Invoice not found");
-  if (!canForCampus(ctx, "fee.collect", invoice.campusId))
-    throw new Error("You need fee.collect permission to create a payment plan.");
-  if (invoice.balance <= 0) throw new Error("Invoice has no outstanding balance.");
+  let totalAmount = 0;
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Lock the invoice, so two people creating a plan together cannot both pass the check below, and the
+      // balance used is the one at this moment.
+      await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoice.id} FOR UPDATE`;
+      const fresh = await tx.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
+      if (!["OPEN", "PARTIAL"].includes(fresh.status) || fresh.balance <= 0) throw new Error("PLAN:This invoice has no outstanding balance.");
+      if (count > fresh.balance) throw new Error("PLAN:The balance is too small to split that many ways.");
+      if (await tx.paymentPlan.findFirst({ where: { invoiceId: invoice.id, status: "ACTIVE" }, select: { id: true } })) throw new Error("PLAN:An active payment plan already exists for this invoice. Cancel it first to make a new one.");
 
-  // Check no active plan already exists for this invoice
-  const existing = await prisma.paymentPlan.findFirst({
-    where: { invoiceId, tenantId: ctx.tenantId!, status: "ACTIVE" },
-  });
-  if (existing) throw new Error("An active payment plan already exists for this invoice.");
-
-  const installmentAmount = Math.floor(invoice.balance / installmentsRaw);
-  const remainder = invoice.balance - installmentAmount * installmentsRaw;
-  const baseDate = invoice.dueDate > new Date() ? invoice.dueDate : new Date();
-
-  await prisma.$transaction(async (tx) => {
-    const plan = await tx.paymentPlan.create({
-      data: {
-        tenantId: ctx.tenantId!,
-        studentId: invoice.studentId,
-        campusId: invoice.campusId,
-        invoiceId,
-        totalAmount: invoice.balance,
-        note: note || null,
-        createdByUserId: ctx.user.id,
-      },
-    });
-
-    for (let i = 0; i < installmentsRaw; i++) {
-      const dueDate = new Date(baseDate);
-      dueDate.setMonth(dueDate.getMonth() + i);
-      const amount = i === 0 ? installmentAmount + remainder : installmentAmount;
-      await tx.paymentPlanInstallment.create({
-        data: {
-          tenantId: ctx.tenantId!,
-          planId: plan.id,
-          dueDate,
-          amount,
-        },
+      totalAmount = fresh.balance;
+      const each = Math.floor(fresh.balance / count);
+      const remainder = fresh.balance - each * count;
+      const now = new Date();
+      const base = fresh.dueDate > now ? fresh.dueDate : now;
+      const plan = await tx.paymentPlan.create({
+        data: { tenantId: ctx.tenantId!, studentId: fresh.studentId, campusId: fresh.campusId, invoiceId: invoice.id, totalAmount: fresh.balance, note: note || null, createdByUserId: ctx.user.id },
       });
-    }
-  });
+      await tx.paymentPlanInstallment.createMany({
+        data: Array.from({ length: count }, (_, i) => ({ tenantId: ctx.tenantId!, planId: plan.id, dueDate: addMonthsClamped(base, i), amount: i === count - 1 ? each + remainder : each })),
+      });
+    });
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("PLAN:")) return { error: e.message.slice(5) };
+    throw e;
+  }
 
   await audit({
     tenantId: ctx.tenantId,
@@ -521,10 +349,21 @@ export async function createPaymentPlan(formData: FormData) {
     targetId: invoiceId,
     campusId: invoice.campusId,
     scopeType: "CAMPUS",
-    metadata: { installments: installmentsRaw, totalAmount: invoice.balance },
+    metadata: { installments: count, totalAmount },
   });
-
   revalidatePath(`/portal/fees/invoices/${invoiceId}`);
+  return { ok: true, message: `Payment plan created: ${count} installments of about ${formatMoney(Math.floor(totalAmount / count))}.` };
+}
+
+export async function cancelPaymentPlan(_p: PlanState, formData: FormData): Promise<PlanState> {
+  const ctx = await requireUser();
+  const plan = ctx.tenantId ? await prisma.paymentPlan.findFirst({ where: { id: String(formData.get("planId") ?? ""), tenantId: ctx.tenantId } }) : null;
+  if (!plan || !canForCampus(ctx, "fee.collect", plan.campusId)) return { error: "You do not have permission to cancel this payment plan." };
+  const claim = await prisma.paymentPlan.updateMany({ where: { id: plan.id, status: "ACTIVE" }, data: { status: "CANCELLED" } });
+  if (claim.count === 0) return { error: "Only an active plan can be cancelled." };
+  await audit({ tenantId: ctx.tenantId, actorUserId: ctx.user.id, action: "fee.paymentplan.cancelled", targetType: "Invoice", targetId: plan.invoiceId, campusId: plan.campusId, scopeType: "CAMPUS", metadata: { planId: plan.id, paidAmount: plan.paidAmount } });
+  revalidatePath(`/portal/fees/invoices/${plan.invoiceId}`);
+  return { ok: true, message: "Payment plan cancelled. The invoice keeps its due date and any late fee can apply again." };
 }
 
 // IAM-003: issueRefund now routes through maker-checker.
